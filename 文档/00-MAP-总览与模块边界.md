@@ -49,7 +49,9 @@
    - `webui/js/app.js` 的 `PANS` 加展示项（可选）；`android` 侧 `LoginActivity.domainOf` 同步。
 2. **新增镜像/调整顺序**：设置项 `github_mirrors`（持久化 `settings.json`），无需改代码。
 3. **新增命令**：`api.rs::dispatch` 加分支，WebUI 直接 `call('method', params)`。
-4. **新增平台**：`scripts/build-core.sh` 加 target；`CoreOptions.download_dir` 传平台默认下载目录即可。
+4. **新增平台**：`tools/build-core.sh` 加 target；`CoreOptions.download_dir` 传平台默认下载目录即可。
+5. **发版/加固**：行为脚本在 `scripts/`（文件名 = 行为 ID），`chains/` 编排，`config/project.env` 放工程差异；
+   修改版本规则改 `adapters/version.py`；加固参数（keep-so / VMP 清单 / 签名）在 `config/project.env`。
 
 ## 文档索引
 
@@ -58,6 +60,7 @@
 | `CORE-核心架构与命令协议.md` | Core 状态、设置项、JSONL 协议、全部方法与错误码 |
 | `PARSER-七家网盘协议与实测结论.md` | 各家接口、参数、签名、错误码、实测样本结果 |
 | `DL-多连接分片下载引擎设计.md` | 探测、分片、窃取、续传、重试、刷新、限速、收尾 |
-| `APK-手工构建与WebView桥接说明.md` | aapt2/javac/d8/zipalign/apksigner 流程、Java 类、桥与登录 |
-| `WEBUI-界面结构与交互说明.md` | 四个页签、交互流程、设计变量、事件 |
+| `APK-手工构建与WebView桥接说明.md` | aapt2/javac/d8/zipalign/apksigner 流程、Java 类、桥与登录、保存收款码 |
+| `WEBUI-界面结构与交互说明.md` | 四个页签 + 支持开发者页、首次下载支持弹窗、交互流程、设计变量、事件 |
+| `RELEASE-发版链与加固流程.md` | framework dev/release 双链、版本适配器、apkshield 加固参数、产物与交付 |
 | `TEST-实测记录与已知限制.md` | 实测环境、用例、真机验证、限制 |

@@ -19,7 +19,7 @@
 - **响应式**：移动优先（≤400px 隐藏工具按钮文字；≥640px 工具栏横排、弹窗居中、内容左右 20px）。
   已在 390×844 下检查四个页签 `scrollWidth == innerWidth`（无横向溢出）。
 
-## 2. 四个页签
+## 2. 页面结构（四个底部页签 + 支持开发者子页）
 
 ### ① 任务（`#page-tasks`）
 - 顶部三格统计：进行中数量 / 实时总速度（running 任务 speed 求和）/ 已完成数量。
@@ -66,7 +66,28 @@
 - GitHub 镜像卡：自动测速开关、探测超时、镜像模板 textarea（每行一条，`{url}` 占位，单独 `{url}`=直连）。
 - 其他卡：迅雷转存目录 ID。
 - 保存 → `settings.set {patch}`；「重置改动」重新从 `state.settings` 渲染；`settings.changed` 事件同步。
+- 关于卡前置「支持开发者」入口卡（`#supportEntry`，心形图标 + 说明 + 右箭头）：点击/回车进入
+  `#page-support` 支持开发者页（底部导航仍高亮「设置」页签）。
 - 关于卡：应用名/版本/作者、核心版本/平台/架构/数据目录、说明文字。
+
+### ⑤ 支持开发者（`#page-support`，设置子页）
+
+- 入口：设置页「支持开发者」卡；首次成功下载弹窗内的收款码与「查看支持开发者页面」链接；返回键/「返回设置」回设置页。
+- 结构：
+  - 顶部「返回设置」按钮（`#btnSupportBack`）；
+  - 介绍卡（心形图标 + 标题「支持开发者」+ 作者 Analytical_CN 与免费/无广告说明）；
+  - 收款码卡：`webui/assets/support-wechat.jpg`（1308×1781 微信支付海报，原图内嵌、最大宽 300px 圆角展示）+
+    提示「打开微信扫一扫，或保存图片后在微信「扫一扫 → 相册」中识别」+「保存收款码到相册」按钮
+    （APK 内调 `XD.saveSupportQr()` 写入系统相册；非原生环境 Toast 提示截图识别）；
+  - 自愿说明文字；
+  - 开关卡「下载完成后提示支持开发者」（`#supportPromptToggle`，与 `localStorage.xd_support_prompt_dismissed` 双向同步）。
+- **首次成功下载弹窗**（复用 `#modalWrap`）：
+  - 触发：`task.update` 事件中任务由非 `done` 转为 `done`，且 `hasNative`、未设置「不再显示」、当前不在支持页、
+    没有其它弹窗打开；同一任务 id 只触发一次（`state.supportShownFor`）。
+  - 内容：标题「支持开发者」；「「文件名」下载完成」；收款码缩略图（点击进入支持页）；说明文字 + 「查看支持开发者页面」链接。
+  - 按钮：`关闭`（仅关闭本次，下次成功下载仍会弹出）与 `不再显示`（写入 `localStorage.xd_support_prompt_dismissed = '1'`，
+    此后不再弹出；支持页开关同步为关闭，可手动重新开启）。
+  - 弹窗外点按/右上角关闭/返回键均等同「关闭」；停留在支持页时成功下载不弹窗。
 
 ## 3. 前端 ↔ 原生接口
 
@@ -76,23 +97,30 @@
 | JS → 原生 | `window.XD.openLogin(pan, url)` | 打开内置登录页 |
 | JS → 原生 | `window.XD.deviceInfo()` | 设备信息 JSON 字符串 |
 | JS → 原生 | `window.XD.openStorageSettings()` | 存储授权页 |
+| JS → 原生 | `window.XD.saveSupportQr()` | 保存支持开发者收款码到系统相册（Pictures/XDowloader） |
 | JS → 原生 | `window.XD.toast(msg)` / `window.XD.moveToBack()` | 原生 Toast / 退后台 |
 | 原生 → JS | `window.__xdOnLine(line)` | 核心输出的一行 JSON（应答按 `id` 配对；事件由 `handleEvent` 分发） |
 | 原生 → JS | `window.__xdOnEvent(name, data)` | `login.finished` / `app.resume` / `core.exit` / `core.restarted` |
 | 原生 → JS | `window.__xdOnShare(text)` | 系统分享文本自动填入新建页 |
 | 原生 → JS | `window.__xdBack()` | 返回键询问：弹窗打开或不在任务页时消费并返回 true |
 
-事件处理：`task.update` → `upsertTask`；`task.removed` → 动画移除卡片；`auth.changed` → `refreshAuth`；
+事件处理：`task.update` → `upsertTask`，并检测「非 done → done」的成功下载转换触发 `onDownloadSuccess`
+（首次弹出支持弹窗）；`task.removed` → 动画移除卡片；`auth.changed` → `refreshAuth`；
 `settings.changed` → 更新 `state.settings`；`core.restarted` → 重新 `boot()` 拉取全部状态。
+
+本地持久化键：`xd_theme`（主题偏好）、`xd_support_prompt_dismissed`（`'1'` = 不再显示支持弹窗）。
 
 ## 4. 预览模式
 
 浏览器直接打开 `webui/index.html`（无 `window.XD`）时：显示「未连接核心」横幅，不发起任何请求，
 仍渲染空任务状态、账号卡与设置默认值，便于调整样式。APK 中 `window.XD` 注入后自动切换为真实模式。
 
-## 5. 自动化验证（Playwright + Chromium headless）
+## 5. 自动化验证
 
-- 注入 mock `window.XD` 与模拟应答/事件，覆盖：初始任务页（4 种状态卡）、网盘解析→打开目录→下载、
-  GitHub 解析→下载（含镜像 Toast）、账号页（Cookie 状态 + 展开 123 凭据表单）、设置页（存储未授权状态）；
-- 四页签无 JS 运行时错误（`pageerror` / console error 均为 0），390×844 下无横向溢出；
-- 深色/浅色两套主题截图检查通过（截图仅用于临时调样式，不进项目）。
+- **jsdom 冒烟（`tools/ui-smoke.js`，32 项断言）**：mock `window.XD` 后覆盖——收款码图片存在、支持页入口/进入/返回、
+  页面高亮归属、保存收款码调用原生、支持页开关、首次成功下载弹窗（标题/文件名/收款码/两按钮）、
+  「关闭」只关本次并再次弹出、「不再显示」持久化且不再弹出、重新开启后恢复、点击弹窗收款码进入支持页、`__xdBack` 返回逻辑。
+- **Playwright（chromium headless，本机 /tmp 临时驱动）**：mock `XD` 渲染 400×860 截图检查支持页（浅/深色）与弹窗；
+  图片 `naturalWidth=1308` 加载成功、无横向溢出（`scrollWidth - clientWidth = 0`）、弹窗按钮为「关闭」「不再显示」。
+- 历史回归：注入 mock `window.XD` 与模拟应答/事件，覆盖四页签解析→下载流程、账号页、设置页；四页签无 JS 运行时错误；
+  深色/浅色两套主题截图检查通过（截图仅用于临时调样式，不进项目）。

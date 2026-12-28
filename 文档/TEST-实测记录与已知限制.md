@@ -44,7 +44,7 @@ cd src && cargo test
 
 ## 5. Android
 
-- `scripts/build-core.sh android`：交叉编译成功，产物 ELF 64-bit LSB pie executable ARM aarch64（Android 34，NDK r30），2.67MB；
+- `tools/build-core.sh android`：交叉编译成功，产物 ELF 64-bit LSB pie executable ARM aarch64（Android 34，NDK r30），2.67MB；
 - 真机运行核心二进制（adb push 到 `/data/local/tmp/xdtest`，未安装 APK）：
   - Android 12：版本输出、蓝奏解析（TLS + gzip + acw）✅；
   - Android 16：版本输出、123 解析✅；
@@ -120,3 +120,17 @@ cd src && cargo test
 | 蓝奏云 / 蓝奏优享 | 无需登录 | 匿名全流程 | 无需处理 |
 
 仍需真实账号验证的成功路径：UC 带真实 Cookie 取链、百度带真实 BDUSS/STOKEN 取链、123 带真实 authorToken 取链。
+
+## 11. 补记（2026-12-29：支持开发者页面 / 首次下载弹窗 / 发版链与加固）
+
+- **WebUI（jsdom，`node tools/ui-smoke.js`）**：32 项断言全部通过——支持开发者页入口/返回/页签高亮、
+  收款码图片存在且引用 `assets/support-wechat.jpg`、保存收款码调用 `XD.saveSupportQr()`、下载成功后弹窗
+  （标题「支持开发者」、文件名、「关闭」「不再显示」两按钮）、「关闭」仅关本次并下次再弹、
+  「不再显示」写入 `localStorage.xd_support_prompt_dismissed` 后不再弹、开关重开、点击弹窗收款码进入支持页、`__xdBack` 返回设置页。
+- **WebUI（chromium headless 截图）**：400×860 下支持页与弹窗渲染正常，图片 `naturalWidth=1308` 加载成功，
+  无横向溢出（`scrollWidth-clientWidth=0`）。
+- **framework 发版链**：`runner.py check` 通过（22 行为）；dev 链 `0.1.8-dev1` / 正式候选 `0.1.9`（apkshield 加固，
+  VMP 112 / 指令抽取 123 / 字符串 194 / 强制清单 4/4）；release 链发布 `0.1.9` 到 `.release/publish/` 与
+  `交付/XDowloader/XDowloader-0.1.9.apk`。产物哈希、签名、包名/versionCode/versionName、加固特征与设备推送文件哈希
+  由 `verify` / 校验器确认（详见 `RELEASE-发版链与加固流程.md`）。
+- **未做**：加固后 APK 的真机安装与手工运行验证（R12 不自动安装；由用户安装 `交付/XDowloader/XDowloader-0.1.9.apk` 后确认）。

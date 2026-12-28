@@ -6,27 +6,32 @@
 六步手工链，构建快、依赖少、完全可复现：
 
 ```
-scripts/build-core.sh android  →  android/out/lib/arm64-v8a/libxd-core.so（Rust release，arm64 PIE）
+tools/build-core.sh android     →  android/out/lib/arm64-v8a/libxd-core.so（Rust release，arm64 PIE）
 aapt2 compile --dir res         →  res.zip
 aapt2 link -A stage/assets      →  base.apk（资源 + AndroidManifest + assets/web）
 javac --release 8               →  classes/
 d8 --release --min-api 26       →  dex/classes.dex
 zip 进 base.apk + stage/lib     →  unsigned.apk
 zipalign -P 16 -f 4             →  aligned.apk
-apksigner sign（v4 关闭）        →  交付/XDowloader/XDowloader-<version>.apk
+apksigner sign（v4 关闭）        →  XD_APK_OUT（默认 交付/XDowloader/XDowloader-<version>.apk）
 ```
 
-入口：`bash android/build.sh [--no-core] [--no-sign]`；完整交付走 `bash scripts/pack.sh`。
+入口：`bash android/build.sh [--no-core] [--no-sign]`；**正式发版走 framework 发版链**
+（`release.sh` dev 链 + `apkshield` 加固 + `publish.sh` release 链，见 `RELEASE-发版链与加固流程.md`）；
+`bash tools/pack.sh` 仅作本地快速打包（不加固、不进发版记录）。
 
-- **版本号唯一来源** `src/Cargo.toml`：build.sh 读取 `version`，换算
-  `versionCode = major*10000 + minor*100 + patch`，生成临时 manifest 写入（源码 manifest 不改）。
-- **WebUI 单一正本** 在 `webui/`；build.sh 复制到 `android/out/stage/assets/web` 再 `-A` 打进 APK。
+- **版本注入**：发版链经 `XD_VERSION_NAME` / `XD_VERSION_CODE` 注入（build.sh 写入临时 manifest 与 APK 文件名）；
+  未注入（本地手工构建）时回退读取 `src/Cargo.toml` 的 `version`，换算
+  `versionCode = major*10000 + minor*100 + patch`。注入的 `XD_VERSION_NAME` 会传给
+  `tools/build-core.sh` → `src/build.rs` 编译进核心，使 `sys.info` / `xd --version` 与 APK `versionName` 一致。
+- **WebUI 单一正本** 在 `webui/`；build.sh 复制到 `android/out/stage/assets/web` 再 `-A` 打进 APK
+  （含 `webui/assets/support-wechat.jpg`，打包后路径 `assets/web/assets/support-wechat.jpg`）。
 - **签名** `android/xdowloader.jks`（alias `xdowloader`，store/key 口令 `xdowloader2026`，RSA2048/10000 天）；
-  首次构建自动生成。升级安装必须保持同一密钥。
+  首次构建自动生成。升级安装必须保持同一密钥（加固工具的密钥派生也绑定签名证书）。
 - **工具链**：`devkit/env/android.env`（JDK/SDK/JAVA_TOOL_OPTIONS）、`devkit/env/rust.env`、
   `devkit/env/ndk.env`；build-core.sh 设置 `CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=NDK_CC`、
-  `CC/AR_aarch64_linux_android` 供 `ring` 交叉编译。产物约 2.67MB（strip 后），APK 约 1.5MB。
-- 环境变量覆盖：`DEVKIT`、`XD_APK_OUT`。
+  `CC/AR_aarch64_linux_android` 供 `ring` 交叉编译。产物约 2.67MB（strip 后），未加固 APK 约 1.47MB、加固后约 1.80MB。
+- 环境变量覆盖：`DEVKIT`、`XD_VERSION_NAME`、`XD_VERSION_CODE`、`XD_APK_OUT`。
 
 ## 2. AndroidManifest 要点
 
@@ -55,6 +60,7 @@ apksigner sign（v4 关闭）        →  交付/XDowloader/XDowloader-<version>
 | `openLogin(pan, url)` | 打开 `LoginActivity` |
 | `deviceInfo()` | 返回 `{version, sdk, storageGranted, downloadDir, coreRunning, coreBinary}` JSON 字符串 |
 | `openStorageSettings()` | 跳转 `ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION` |
+| `saveSupportQr()` | 把 `assets/web/assets/support-wechat.jpg` 写入系统相册 `Pictures/XDowloader/`（API 29+ 走 MediaStore，无需权限；API<29 Toast 提示截图识别） |
 | `toast(msg)` / `moveToBack()` | 原生 Toast / 退后台保活 |
 
 ### MainActivity.java
@@ -71,6 +77,9 @@ apksigner sign（v4 关闭）        →  交付/XDowloader/XDowloader-<version>
   `window.__xdBack()`（关弹窗/回任务页），返回 false 时 `moveTaskToBack(true)` 保留前台服务继续下载；
   真正 `finish` 时停止服务并 `CoreClient.shutdown()`。
 - 核心退出回调：通知前端 `core.exit`，800ms 后 `ensureStarted()` 并通知 `core.restarted`（前端重新 `boot()`）。
+- `saveSupportQr()`：在 `runOnUiThread` 里把 `assets/web/assets/support-wechat.jpg` 通过 `MediaStore.Images`
+  写入 `Pictures/XDowloader/xdowloader-support-wechat.jpg`（`IS_PENDING` 两段式写入，失败 Toast 提示改用截图识别）。
+- 页面未 ready 前的 JS 调用统一进 `pendingJs` 队列，`onPageFinished` 后 flush（支持开发者页面/弹窗同样走 WebView 资源，无需新增原生页面）。
 
 ### LoginActivity.java（内置网页登录）
 - 传参 `pan`、`url`；顶部标题栏 + 「完成登录」按钮 + WebView（JS、DOM Storage、第三方 Cookie 开启）。
@@ -91,4 +100,8 @@ apksigner sign（v4 关闭）        →  交付/XDowloader/XDowloader-<version>
   - Android 16（TB322FC）：`parse` 123 样本成功（TLS、JSON、签名域名正常）。
 - APK 已按 `aapt2 dump badging` 校验（v0.1.3；`xd 0.1.0` 为早期核心版本号示例）：`package com.analytical.xdowloader versionCode 103 versionName 0.1.3`，
   `minSdk 26 / targetSdk 36`，arm64-v8a，v1/v2 签名（apksigner）。
-- 遵循工作空间规则 R12：未自动安装到任何设备；安装与点击由用户执行。
+- 遵循工作空间规则 R12：未自动安装到任何设备；安装与点击由用户执行。`adb push` 到设备文件目录由发版链 `deploy` 完成。
+- **2026-12-29 加固与发版链**：经 framework dev 链构建并 apkshield 加固（`--keep-so libxd-core.so`），
+  DEX 字符串 194 处 / VMP 112 方法（强制清单 4/4）/ 指令抽取 123 方法（跳过 0）/ 壳 so 4 ABI；
+  `aapt2 dump badging` 与 `apksigner verify` 通过（详见 `RELEASE-发版链与加固流程.md`）。
+  加固后的 APK 运行期首次启动验证需在设备上人工安装后确认（自动化链只做静态与设备文件哈希校验）。
