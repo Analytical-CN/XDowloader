@@ -40,7 +40,7 @@ REL_CODE="$(fw_version_code "$REL")" || { emit '{"error":"正式版 versionCode 
 
 log "build-release: 构建正式版候选 version=$REL code=$REL_CODE（候选版本，源码与 dev=$FRAMEWORK_VERSION 相同）"
 # 核心按正式版号重编，保证 sys.info/--version 与 APK versionName 一致。
-if ! XD_VERSION_NAME="$REL" bash "$FW_ROOT/scripts/build-core.sh" android >&2; then
+if ! XD_VERSION_NAME="$REL" bash "$FW_ROOT/tools/build-core.sh" android >&2; then
   emit '{"error":"正式版候选 Rust 核心编译失败"}'; exit 20
 fi
 printf '%s\n' "$REL" > "$FW_BUILD/core-version"

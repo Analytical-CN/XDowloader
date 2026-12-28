@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # XDowloader 发版打包：单元/回归测试 → 交叉编译核心 → 手工构建 APK → 输出到 交付/XDowloader/。
-# 用法：bash scripts/pack.sh [--skip-test]
+# 用法：bash tools/pack.sh [--skip-test]（本地快速打包，不走发版链；正式发版走 framework 的 release.sh）
 # 版本号唯一来源：src/Cargo.toml；产物文件名：XDowloader-<version>.apk。
 set -euo pipefail
 

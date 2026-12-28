@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # 构建 XDowloader Rust 核心。
-# 用法：
-#   scripts/build-core.sh host      # 本机可执行（Linux 调试 / CLI）
-#   scripts/build-core.sh android   # Android arm64-v8a（产物 android/out/lib/arm64-v8a/libxd-core.so）
+# 用法（工程根执行）：
+#   tools/build-core.sh host      # 本机可执行（Linux 调试 / CLI）
+#   tools/build-core.sh android   # Android arm64-v8a（产物 android/out/lib/arm64-v8a/libxd-core.so）
 # 路径全部从本脚本位置推导；工具链使用 devkit 的环境脚本（见 devkit/env）。
 set -euo pipefail
 

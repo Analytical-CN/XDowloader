@@ -22,7 +22,7 @@ mkdir -p "$FW_BUILD" "$APK_OUT" "$(dirname "$FW_ROOT/$XD_APK")"
 
 if has rust || [ ! -f "$APK_OUT/$XD_RUST_LIB" ]; then
   log "build: 交叉编译 Rust 核心（$XD_RUST_TARGET，版本 $FRAMEWORK_VERSION）"
-  if ! XD_VERSION_NAME="$FRAMEWORK_VERSION" bash "$FW_ROOT/scripts/build-core.sh" android >&2; then
+  if ! XD_VERSION_NAME="$FRAMEWORK_VERSION" bash "$FW_ROOT/tools/build-core.sh" android >&2; then
     emit '{"error":"Rust 核心交叉编译失败"}'; exit 20
   fi
   printf '%s\n' "$FRAMEWORK_VERSION" > "$FW_BUILD/core-version"

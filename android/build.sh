@@ -68,7 +68,7 @@ JOPTS=(-Xmx512m -XX:ActiveProcessorCount=1 -XX:+UseSerialGC)
 
 echo "[0/7] 构建 Rust 核心"
 if [ "$NO_CORE" = "0" ]; then
-    bash "$ROOT/scripts/build-core.sh" android
+    bash "$ROOT/tools/build-core.sh" android
 fi
 [ -f "$OUT/lib/arm64-v8a/libxd-core.so" ] || { echo "缺少 android/out/lib/arm64-v8a/libxd-core.so"; exit 1; }
 
