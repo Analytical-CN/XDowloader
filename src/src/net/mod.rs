@@ -48,10 +48,13 @@ impl std::error::Error for HttpError {}
 impl From<std::io::Error> for HttpError {
     fn from(e: std::io::Error) -> Self {
         let kind = match e.kind() {
-            std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock => "timeout",
+            std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted => "timeout",
             std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::ConnectionReset => "connect",
             std::io::ErrorKind::UnexpectedEof => "closed",
-            _ => "io",
+            _ => {
+                // 部分平台/路径下 EAGAIN(11)/EWOULDBLOCK(35) 未被归类为 WouldBlock
+                if matches!(e.raw_os_error(), Some(11) | Some(35)) { "timeout" } else { "io" }
+            }
         };
         HttpError::new(kind, e.to_string())
     }

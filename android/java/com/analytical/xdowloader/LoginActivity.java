@@ -41,9 +41,18 @@ public class LoginActivity extends Activity {
     private String domain = "";
     private TextView titleView;
     private String hookJs = "";
+    /** 静默刷新模式：透明 1x1 WebView 自动加载并采集，不显示界面、不弹 Toast。 */
+    private boolean silent = false;
+    private boolean silentDone = false;
+    private long silentStartedAt = 0;
+    private boolean silentPageDone = false;
+    private long silentPageDoneAt = 0;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        Intent it0 = getIntent();
+        boolean sil = it0 != null && it0.getBooleanExtra("silent", false);
+        if (sil) setTheme(android.R.style.Theme_Translucent_NoTitleBar);
         super.onCreate(savedInstanceState);
         Intent it = getIntent();
         pan = it.getStringExtra("pan");
@@ -51,36 +60,47 @@ public class LoginActivity extends Activity {
         if (pan == null) pan = "";
         if (loginUrl == null || loginUrl.isEmpty()) loginUrl = "https://pan.baidu.com/";
         domain = domainOf(pan);
+        silent = sil;
+        silentStartedAt = System.currentTimeMillis();
 
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.parseColor("#0B1220"));
-        root.setFitsSystemWindows(true);
+        if (silent) {
+            getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+            android.widget.FrameLayout rootF = new android.widget.FrameLayout(this);
+            web = new WebView(this);
+            web.setBackgroundColor(Color.TRANSPARENT);
+            rootF.addView(web, new android.widget.FrameLayout.LayoutParams(1, 1));
+            setContentView(rootF);
+        } else {
+            LinearLayout root = new LinearLayout(this);
+            root.setOrientation(LinearLayout.VERTICAL);
+            root.setBackgroundColor(Color.parseColor("#0B1220"));
+            root.setFitsSystemWindows(true);
 
-        LinearLayout bar = new LinearLayout(this);
-        bar.setOrientation(LinearLayout.HORIZONTAL);
-        bar.setBackgroundColor(Color.parseColor("#111C2E"));
-        bar.setPadding(dp(12), dp(8), dp(8), dp(8));
-        bar.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            LinearLayout bar = new LinearLayout(this);
+            bar.setOrientation(LinearLayout.HORIZONTAL);
+            bar.setBackgroundColor(Color.parseColor("#111C2E"));
+            bar.setPadding(dp(12), dp(8), dp(8), dp(8));
+            bar.setGravity(android.view.Gravity.CENTER_VERTICAL);
 
-        titleView = new TextView(this);
-        titleView.setText("网页登录 · " + panLabel(pan));
-        titleView.setTextColor(Color.parseColor("#E2E8F0"));
-        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-        LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        bar.addView(titleView, tl);
+            titleView = new TextView(this);
+            titleView.setText("网页登录 · " + panLabel(pan));
+            titleView.setTextColor(Color.parseColor("#E2E8F0"));
+            titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+            LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            bar.addView(titleView, tl);
 
-        Button done = new Button(this);
-        done.setText("完成登录");
-        done.setAllCaps(false);
-        done.setOnClickListener(v -> finishAndSave());
-        bar.addView(done, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        root.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            Button done = new Button(this);
+            done.setText("完成登录");
+            done.setAllCaps(false);
+            done.setOnClickListener(v -> finishAndSave());
+            bar.addView(done, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            root.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        web = new WebView(this);
-        web.setBackgroundColor(Color.parseColor("#0B1220"));
-        root.addView(web, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-        setContentView(root);
+            web = new WebView(this);
+            web.setBackgroundColor(Color.parseColor("#0B1220"));
+            root.addView(web, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+            setContentView(root);
+        }
 
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
@@ -126,12 +146,61 @@ public class LoginActivity extends Activity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 if (!hookJs.isEmpty()) view.evaluateJavascript(hookJs, null);
-                String t = view.getTitle();
-                if (!TextUtils.isEmpty(t)) titleView.setText("网页登录 · " + t);
+                if (!silent) {
+                    String t = view.getTitle();
+                    if (!TextUtils.isEmpty(t) && titleView != null) titleView.setText("网页登录 · " + t);
+                } else {
+                    silentPageDone = true;
+                    silentPageDoneAt = System.currentTimeMillis();
+                }
             }
         });
         web.setWebChromeClient(new WebChromeClient());
         web.loadUrl(loginUrl);
+        if (silent) {
+            // 不依赖 onPageFinished（重页面/SPA 可能很晚甚至不回调）：加载 1.2s 后开始轮询
+            web.postDelayed(this::silentPoll, 1200);
+            web.postDelayed(this::saveSilent, 14000);
+        }
+    }
+
+    /** 静默轮询：迅雷一抓到本次新生成的 captcha/init + Authorization 就立即保存；
+     *  其它网盘等页面加载完成后约 1s 保存 Cookie/localStorage（最迟 9s 兜底）。 */
+    private void silentPoll() {
+        if (silentDone || web == null) return;
+        long elapsed = System.currentTimeMillis() - silentStartedAt;
+        if ("xunlei".equals(pan)) {
+            web.evaluateJavascript(
+                    "(function(){try{return JSON.stringify({cap:localStorage.getItem('__xd_xunlei_cap')||'',auth:localStorage.getItem('__xd_xunlei_auth')||''});}catch(e){return '{}';}})()",
+                    val -> {
+                        if (silentDone) return;
+                        boolean fresh = false;
+                        try {
+                            Object d = new org.json.JSONTokener(val == null ? "null" : val).nextValue();
+                            String txt = (d instanceof String) ? (String) d : (d == null ? "" : d.toString());
+                            JSONObject o = new JSONObject(txt);
+                            JSONObject cap = parseJsonLoose(o.optString("cap", ""));
+                            JSONObject auth = parseJsonLoose(o.optString("auth", ""));
+                            fresh = cap != null && auth != null
+                                    && cap.optLong("t", 0) >= silentStartedAt
+                                    && auth.optLong("t", 0) >= silentStartedAt;
+                        } catch (Throwable ignored) {
+                        }
+                        if (fresh || System.currentTimeMillis() - silentStartedAt > 13000) saveSilent();
+                        else if (web != null) web.postDelayed(this::silentPoll, 500);
+                    });
+        } else {
+            long sinceDone = silentPageDoneAt > 0 ? System.currentTimeMillis() - silentPageDoneAt : -1;
+            if ((silentPageDone && sinceDone > 1000) || elapsed > 9000) saveSilent();
+            else web.postDelayed(this::silentPoll, 400);
+        }
+    }
+
+    private void saveSilent() {
+        if (silentDone) return;
+        silentDone = true;
+        Log.d("XDLogin", "silent capture (" + pan + ")");
+        finishAndSave();
     }
 
     private int dp(int v) {
@@ -378,6 +447,11 @@ public class LoginActivity extends Activity {
                 any |= CoreClient.get().requestSync(base + "-a", "auth.set", ap.toString(), 3000);
             }
             if (!any) {
+                if (silent) {
+                    setResult(RESULT_CANCELED);
+                    finish();
+                    return;
+                }
                 Toast.makeText(this, "没有获取到登录信息：请确认页面显示已登录后再点「完成登录」", Toast.LENGTH_LONG).show();
                 return;
             }
@@ -389,10 +463,15 @@ public class LoginActivity extends Activity {
             } else {
                 tip = "登录信息已保存（Cookie " + picked.size() + " 项" + (authorization != null ? " + 令牌" : "") + (webSign != null ? " + 网页身份" : "") + "）";
             }
-            Toast.makeText(this, tip, Toast.LENGTH_LONG).show();
+            if (!silent) Toast.makeText(this, tip, Toast.LENGTH_LONG).show();
             setResult(RESULT_OK);
             finish();
         } catch (Throwable t) {
+            if (silent) {
+                setResult(RESULT_CANCELED);
+                finish();
+                return;
+            }
             Toast.makeText(this, "保存登录信息失败: " + t.getMessage(), Toast.LENGTH_LONG).show();
         }
     }

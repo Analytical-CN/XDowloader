@@ -68,6 +68,8 @@ pub struct Request {
     pub read_timeout_ms: u64,
     /// 不随请求自动附带的 Jar Cookie 名（如百度访客阶段要屏蔽 BDUSS/STOKEN）
     pub skip_jar_names: Vec<String>,
+    /// 网络层瞬时错误（超时/连接被重置/对端空闲断开等）的额外重试次数
+    pub retries: u8,
 }
 
 impl Request {
@@ -83,6 +85,7 @@ impl Request {
             connect_timeout_ms: 15_000,
             read_timeout_ms: 30_000,
             skip_jar_names: Vec::new(),
+            retries: 2,
         }
     }
     pub fn get(url: impl Into<String>) -> Self {
@@ -127,6 +130,11 @@ impl Request {
     pub fn form(mut self, pairs: &[(&str, &str)]) -> Self {
         self.headers.push(("Content-Type".into(), "application/x-www-form-urlencoded".into()));
         self.body = Some(crate::util::url_encode_pairs(pairs).into_bytes());
+        self
+    }
+    /// 网络层瞬时错误的额外重试次数（默认 2，即最多尝试 3 次）。
+    pub fn retries(mut self, n: u8) -> Self {
+        self.retries = n;
         self
     }
     /// 指定本次请求不自动携带这些 Jar Cookie（例如访客态请求屏蔽登录 Cookie）。
@@ -455,9 +463,38 @@ impl Http {
         self
     }
 
+    /// 判断是否值得换一条新连接重试的网络层瞬时错误
+    /// （Android/Linux 上 socket 读写超时表现为 EAGAIN "Try again (os error 11)"，极易在移动网络偶发）。
+    fn transient(e: &HttpError) -> bool {
+        e.status.is_none() && matches!(e.kind, "timeout" | "io" | "connect" | "closed")
+    }
+
+    fn backoff_ms(attempt: u8, e: &HttpError) -> u64 {
+        let base = 250u64 << (attempt.saturating_sub(1).min(3));
+        if e.kind == "timeout" { base.max(600) } else { base }.min(2000)
+    }
+
     /// 发送请求并读完响应体（用于 API / 网页）。
+    /// 对网络层瞬时错误自动换连接重试（次数见 `Request::retries`，默认重试 2 次）。
     pub fn send(&self, req: Request) -> HttpResult<Response> {
-        let mut rs = self.open(req)?;
+        let mut attempt = 0u8;
+        loop {
+            match self.send_once(req.clone()) {
+                Ok(r) => return Ok(r),
+                Err(e) => {
+                    if attempt < req.retries && Self::transient(&e) {
+                        attempt += 1;
+                        std::thread::sleep(Duration::from_millis(Self::backoff_ms(attempt, &e)));
+                        continue;
+                    }
+                    return Err(e);
+                }
+            }
+        }
+    }
+
+    fn send_once(&self, req: Request) -> HttpResult<Response> {
+        let mut rs = self.open_once(req)?;
         let mut body = Vec::new();
         rs.read_to_end(&mut body)
             .map_err(|e| HttpError::from(io_or_net(e)))?;
@@ -465,8 +502,25 @@ impl Http {
     }
 
     /// 发送请求，读完响应头即返回流（用于下载 / 大响应）。
-    /// 自动处理重定向；重定向期间每跳都会更新 CookieJar。
+    /// 自动处理重定向；重定向期间每跳都会更新 CookieJar。网络层瞬时错误自动重试。
     pub fn open(&self, req: Request) -> HttpResult<ResponseStream> {
+        let mut attempt = 0u8;
+        loop {
+            match self.open_once(req.clone()) {
+                Ok(r) => return Ok(r),
+                Err(e) => {
+                    if attempt < req.retries && Self::transient(&e) {
+                        attempt += 1;
+                        std::thread::sleep(Duration::from_millis(Self::backoff_ms(attempt, &e)));
+                        continue;
+                    }
+                    return Err(e);
+                }
+            }
+        }
+    }
+
+    fn open_once(&self, req: Request) -> HttpResult<ResponseStream> {
         let mut req = req;
         let mut redirects: u8 = 0;
         loop {

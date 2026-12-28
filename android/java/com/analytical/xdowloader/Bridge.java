@@ -25,6 +25,12 @@ public final class Bridge {
         act.openLogin(pan, url);
     }
 
+    /** 静默刷新某网盘登录态：隐藏 WebView 加载网盘页自动重抓 Cookie/令牌（无用户交互）。 */
+    @JavascriptInterface
+    public void refreshLogin(String pan, String url) {
+        act.startSilentLogin(pan, url);
+    }
+
     /** 设备与存储状态：{version, platform, sdk, storageGranted, downloadDir, coreRunning, appVersion} */
     @JavascriptInterface
     public String deviceInfo() {

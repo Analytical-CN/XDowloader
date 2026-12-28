@@ -47,7 +47,8 @@ impl std::error::Error for PanError {}
 
 impl From<HttpError> for PanError {
     fn from(e: HttpError) -> Self {
-        PanError::new("network", e.to_string())
+        let code = if e.kind == "timeout" { "timeout" } else { "network" };
+        PanError::new(code, e.to_string())
     }
 }
 

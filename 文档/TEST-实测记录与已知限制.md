@@ -136,3 +136,45 @@ cd src && cargo test
 - **未做**：加固后 APK 的真机安装与手工运行验证（R12 不自动安装；由用户安装 `交付/XDowloader/XDowloader-0.1.9.apk` 后确认）。
 
 - **顶栏实测（chromium headless）**：360/390/400/640 宽度下顶栏副标题无溢出/无遮挡（400px 下副标题宽 166px，品牌区右缘 236px，主题按钮左缘 344px；≥640px 显示「多功能下载器」）。
+
+## 12. 补记（2026-12-29 02:30，诊断与提示修复，本地构建 0.1.10-dev1）
+- **瓶颈定位（用 Y700 当前凭据在本地核心复测）**：
+  - 迅雷：设备凭据有效，`VP9kiUAM...`（春秋 Native Check 40.55MB）完整下载成功（`6.95 MB/s`，8 连接），转存副本自动清理；
+  - UC：设备 Cookie 有效，`11.30.mp4`（19.27MB）下载成功（峰值 ~9.8 MB/s）；
+  - 百度：设备 Cookie 中虽有 `BDUSS/STOKEN`，但 `/api/loginStatus` 的 `login_status` 为空 → 实际未登录（`BDUSS` 可能是游客 Cookie 或会话已过期），`sharedownload` 返回 errno 9019 风控；
+  - 123：样本 `qEyA-dFi3H` 的 `traffic/check` 返回 `isBlocked:true`、`download/info` 返回 `code 5113 分享方提取流量包不足` —— 分享方限制，与客户端登录无关。
+- **error 11**：迅雷业务错误码 `error_code 11 = task_daily_create_limit`「您今日的免费使用次数已达上限」（转存/云添加类接口每日免费限额，开源项目 kubespider#184 有同码实录）。
+  已在 `xunlei.rs::map_api_error` 中按 `error_code` 映射：11→`quota` 每日免费上限；9→验证码过期；10/16/4121/4122→登录令牌过期；
+  `captcha_invalid/invalid captcha_sign`→提示重新网页登录；其余错误文案带 `error {code}`。
+- **百度校验**：`resolve` 先查 `loginStatus`，`login_status` 为空且无 `bdstoken` 时直接 `login_required` 并明确提示「BDUSS 可能只是游客 Cookie」，
+  不再把游客 Cookie 当成已登录。
+- **诊断**：`Core::diag()` 把 `pan.parse / pan.list / pan.resolve / pan.download` 的失败写入 `<home>/diag.log`（256KB 轮转），含 kind/share/file/code/msg。
+- **UI**：登录态标志 Cookie：UC 改为 `UDRIVE_TRANSFER_SESS`/`__puus`，夸克 `__puus`；百度不再用 `BDUSS` 判「登录态」（游客也有）。
+- 测试：cargo 29 项通过（新增迅雷错误码 4 项）；`tools/ui-smoke.js` 35 项通过；本地构建安装到 Y700（versionName 0.1.10-dev1 / code 110001）。
+
+## 13. 补记（2026-12-29 02:40，error 11 真因 = EAGAIN + 静默刷新登录态，0.1.10-dev4）
+### error 11 的真正来源（更正第 12 节推断）
+- 第 12 节猜的「迅雷 error_code 11（每日免费次数）」不是用户实际遇到的报错。新加的 `diag.log` 抓到了现场：
+  - `1798482645 [pan.download] kind="xunlei" ... code=network msg=Try again (os error 11)`
+  - `1798482697 [pan.download] ... msg=Try again (os error 11)`
+  - `1798482770 [pan.parse] kind=xunlei ... msg=Try again (os error 11)`
+- `os error 11` = Linux/Android 的 `EAGAIN`（socket 读/写超时返回 `Try again`）。此前 HTTP 客户端把这类**瞬时**错误直接当致命错误抛出，
+  解析/取链阶段偶发一次就整体失败（借新加的 diag.log 才定位到）。
+- 修复：`net/http.rs` 的 `send`/`open` 增加瞬时错误换新连接重试（默认 2 次，250/500/1000ms 退避；`Request::retries(n)` 可调），
+  把 `WouldBlock/TimedOut/Interrupted/raw os error 11|35` 归类为 `timeout`；`tests/http_retry.rs` 3 项回归（服务端收请求后断开→重试成功 / 重试耗尽 / 可关闭重试）。
+- 迅雷 `error_code 11` 映射（每日免费次数上限）仍保留，但那是另一种错误，与用户看到的 `Try again (os error 11)` 无关。
+
+### 静默刷新登录态（回答「连完成登录也脚本化、每次跑前自动刷新」）
+- 新增隐藏模式：`LoginActivity` 支持 `silent=true`（透明主题 + 1x1 WebView，无 UI、无 Toast），加载网盘页后
+  **轮询 hook 捕获的新鲜数据**（迅雷要求 `__xd_xunlei_cap`/`__xd_xunlei_auth` 的 `t >= 本次启动时间`，其它网盘等 onPageFinished+1s），
+  自动回传 `cookies.import / auth.set` 后 `finish()`，结果码区分成功/失败；不依赖 onPageFinished（重 SPA 会很晚）。
+- `MainActivity.startSilentLogin(pan,url)` + `Bridge.refreshLogin` + 前端 `ensureFreshLogin(pan)`：
+  在 `pan.download` / `panDownloadAll` 取直链**之前自动调用**，成功后 2 分钟内复用；前端 `login.refreshed` 事件驱动 Promise。
+- 真机验证（Y700，dev3）：直接触发隐藏页约 **2.3 秒** 完成，`auth.json` 中迅雷 `web_sign.t` 从 1798482416296 刷新到 1798482920645，
+  新 `Authorization` 保存，随后回到 MainActivity。
+- 说明：WebView 页面里的会话本身还在，所以静默刷新能自动完成；如果 WebView 会话也已退出（百度当前就是），
+  刷新后仍会被核心校验拦下并提示重新手动网页登录 —— 这是预期行为。
+
+### 任务停滞的观察
+- 设备上 42.52MB 的迅雷任务曾在 31MB 附近停滞（进度慢至 200KB/分钟），排除 `pan.*` 解析错误（diag.log 无新增）；
+  安装新包重启核心后任务自动续跑至 37MB+。若 CDN 端限速/网络抖动持续，属于源站因素，引擎已有分片重试（每片最多 10 次退避）。

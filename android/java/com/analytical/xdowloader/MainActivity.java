@@ -35,6 +35,7 @@ import java.util.List;
 public class MainActivity extends Activity implements CoreClient.Listener {
     private static final int REQ_LOGIN = 1001;
     private static final int REQ_NOTIFY = 1002;
+    private static final int REQ_SILENT_LOGIN = 1003;
 
     private WebView web;
     private CoreClient core;
@@ -45,6 +46,8 @@ public class MainActivity extends Activity implements CoreClient.Listener {
     private String downloadDir = "";
     private String pendingLoginPan = "";
     private boolean waitingLogin = false;
+    private String pendingSilentPan = "";
+    private boolean waitingSilent = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -252,6 +255,24 @@ public class MainActivity extends Activity implements CoreClient.Listener {
         });
     }
 
+    /** 静默刷新登录态：透明 1x1 WebView 加载网盘页，自动抓最新 Cookie/令牌后返回，无用户交互。 */
+    public void startSilentLogin(String pan, String url) {
+        pendingSilentPan = pan == null ? "" : pan;
+        waitingSilent = true;
+        runOnUiThread(() -> {
+            try {
+                Intent i = new Intent(this, LoginActivity.class);
+                i.putExtra("pan", pendingSilentPan);
+                i.putExtra("url", url);
+                i.putExtra("silent", true);
+                startActivityForResult(i, REQ_SILENT_LOGIN);
+            } catch (Throwable t) {
+                waitingSilent = false;
+                dispatchJs("window.__xdOnEvent && window.__xdOnEvent('login.refreshed', {\"pan\":" + JSONObject.quote(pendingSilentPan) + ",\"ok\":false})");
+            }
+        });
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
@@ -259,6 +280,11 @@ public class MainActivity extends Activity implements CoreClient.Listener {
         if (requestCode == REQ_LOGIN && waitingLogin) {
             waitingLogin = false;
             dispatchJs("window.__xdOnEvent && window.__xdOnEvent('login.finished', " + JSONObject.quote(pendingLoginPan) + ")");
+        }
+        if (requestCode == REQ_SILENT_LOGIN && waitingSilent) {
+            waitingSilent = false;
+            boolean ok = resultCode == RESULT_OK;
+            dispatchJs("window.__xdOnEvent && window.__xdOnEvent('login.refreshed', {\"pan\":" + JSONObject.quote(pendingSilentPan) + ",\"ok\":" + (ok ? "true" : "false") + "})");
         }
     }
 

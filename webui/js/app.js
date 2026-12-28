@@ -139,7 +139,12 @@
   };
 
   window.__xdOnEvent = function (name, data) {
-    if (name === 'login.finished') {
+    if (name === 'login.refreshed') {
+      var r = null;
+      try { r = typeof data === 'string' ? JSON.parse(data) : data; } catch (e) { r = null; }
+      if (pendingRefresh && r && pendingRefresh.pan === r.pan) pendingRefresh.settle(!!r.ok);
+      refreshAuth();
+    } else if (name === 'login.finished') {
       // 核心侧已同步写入（cookies.import / auth.set 同步应答后才返回），这里再补两次延迟刷新兜底
       refreshAuth();
       setTimeout(refreshAuth, 500);
@@ -190,6 +195,9 @@
     context: null   // 新建页解析上下文
   };
   var taskEls = new Map();
+  // 静默登录态刷新：每个网盘最近一次成功刷新的时间戳 + 进行中的刷新
+  var lastLoginRefresh = {};
+  var pendingRefresh = null;
 
   var PANS = [
     { id: 'quark', label: '夸克网盘', badge: 'Q', cls: 'quark', url: 'https://pan.quark.cn/', desc: '多数文件匿名可取直链；登录后更稳定', field: 'cookie', fhint: '可选：粘贴浏览器 Cookie' },
@@ -594,6 +602,35 @@
     }[code] || '操作失败';
   }
 
+  /* 静默刷新登录态：隐藏 WebView 重载网盘页，自动重抓 Cookie/Authorization/web_sign。
+   * 2 分钟内复用上次结果；无需用户点「完成登录」。 */
+  function ensureFreshLogin(pan) {
+    var meta = panMeta(pan);
+    if (!meta || !hasNative || !window.XD || !window.XD.refreshLogin) return Promise.resolve(false);
+    if (pan === 'lanzou' || pan === 'ilanzou') return Promise.resolve(false);
+    if (lastLoginRefresh[pan] && (Date.now() - lastLoginRefresh[pan]) < 120000) return Promise.resolve(true);
+    if (pendingRefresh && pendingRefresh.pan === pan) return pendingRefresh.promise;
+    var promise = new Promise(function (resolve) {
+      var finished = false;
+      var timer = setTimeout(function () { settle(false); }, 16000);
+      function settle(ok) {
+        if (finished) return;
+        finished = true;
+        clearTimeout(timer);
+        if (pendingRefresh && pendingRefresh.pan === pan) pendingRefresh = null;
+        if (ok) lastLoginRefresh[pan] = Date.now();
+        resolve(ok);
+      }
+      pendingRefresh = { pan: pan, settle: settle, promise: promise };
+      try {
+        window.XD.refreshLogin(pan, meta.url);
+      } catch (e) {
+        setTimeout(function () { settle(false); }, 0);
+      }
+    });
+    return promise;
+  }
+
   function doParse() {
     if (state.busy) return;
     var url = ($('#urlInput').value || '').trim();
@@ -746,10 +783,14 @@
     var ctx = state.context;
     if (!ctx || !ctx.session) return;
     if (!hasNative) { toast('未连接核心', 'err'); return; }
-    if (btn) { btn.disabled = true; btn.innerHTML = icon('refresh') + '解析中…'; }
+    if (btn) { btn.disabled = true; btn.innerHTML = icon('refresh') + '刷新登录态…'; }
     var params = { session: ctx.session, entry: entry };
     if (ctx.conn) params.connections = ctx.conn;
-    call('pan.download', params, { timeout: 180000 }).then(function (r) {
+    // 取直链前先静默刷新一次该网盘登录态（Cookie / Authorization / web_sign），无需用户手动完成登录
+    ensureFreshLogin(ctx.kind).then(function () {
+      if (btn) btn.innerHTML = icon('refresh') + '解析中…';
+      return call('pan.download', params, { timeout: 180000 });
+    }).then(function (r) {
       toast('已添加下载：' + ((r.task && r.task.name) || entry.name), 'ok');
       if (r.task) upsertTask(r.task);
       switchTab('tasks');
@@ -797,7 +838,7 @@
           next();
         });
       };
-      next();
+      ensureFreshLogin(ctx.kind).then(function () { next(); });
     });
   }
 
