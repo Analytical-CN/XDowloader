@@ -114,3 +114,14 @@ java -Xmx1g -XX:ActiveProcessorCount=1 -XX:+UseSerialGC -jar apkshield-cli.jar p
   `assets/web/{index.html,js/app.js,css/app.css,assets/support-wechat.jpg}`；核心 `strings` 含 `0.1.9`。
 - **未做**：未在设备上安装加固后的 APK 做运行期手工验证（遵守 R12，安装由用户执行）；
   加固包首次启动、下载、弹窗与「保存收款码到相册」需在真机确认。
+
+## 7. 追加发版记录（2026-12-29，顶栏注明作者）
+
+- 变更：顶栏副标题改为「作者 Analytical_CN · 版本号」（窄屏隐藏「多功能下载器」，≥640px 完整显示）；`tools/ui-smoke.js` 扩到 35 项断言。
+- dev 链：`0.1.9-dev2`（versionCode 109002，commit `0876da5`，tag `dev-v0.1.9-dev2`）通过。
+- release 链：`0.1.10`（versionCode 109999，tag `v0.1.10`）发布成功，无降级动作；产物
+  `交付/XDowloader/XDowloader-0.1.10.apk`，基线推进为 `0.1.10`。
+- **平板安装**：`adb install -r 交付/XDowloader/XDowloader-0.1.10.apk` → `Success`；设备 TB322FC 上
+  `versionCode=109999 / versionName=0.1.10`；启动 `MainActivity` 后应用进程与 `libxd-core.so` 核心子进程存活，
+  `AndroidRuntime:E` 无异常（加固包运行期首启通过）。
+- 状态：`baseline=0.1.10`、dev/release 游标归零、验证记录 3 条全部 released、`pending=[]`。
