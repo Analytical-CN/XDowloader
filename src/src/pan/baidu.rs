@@ -246,19 +246,41 @@ impl Pan for Baidu {
             return Err(need_login(PanKind::Baidu, "百度网盘直链必须携带登录 Cookie（BDUSS/STOKEN）"));
         }
 
-        // 取 bdstoken
+        // 取 bdstoken，并顺便校验登录是否真的有效：
+        // 百度会给游客也发 BDUSS（匿名 Cookie），仅凭“有 BDUSS”不能判断已登录；
+        // 未登录时 loginStatus 的 data.login_status 为空对象，且 sharedownload 必返回 9019 风控。
         let mut bdstoken = String::new();
-        if let Ok(r) = env.http().send(
+        let mut login_status_known = false;
+        let mut logged_in = false;
+        match env.http().send(
             Request::get(format!("{}/api/loginStatus?clienttype=0&app_id=250528&web=1", HOME))
                 .referer(&format!("{}/", HOME))
                 .timeout_ms(15_000),
         ) {
-            if let Ok(j) = r.json() {
-                bdstoken = opt_str(&j, "data.login_status.bdstoken")
-                    .or_else(|| opt_str(&j, "data.bdstoken"))
-                    .or_else(|| opt_str(&j, "bdstoken"))
-                    .unwrap_or_default();
+            Ok(r) => {
+                if let Ok(j) = r.json() {
+                    login_status_known = true;
+                    let ls = j.get("data").and_then(|d| d.get("login_status"));
+                    logged_in = ls
+                        .and_then(|v| v.as_object())
+                        .map(|o| !o.is_empty())
+                        .unwrap_or(false);
+                    bdstoken = opt_str(&j, "data.login_status.bdstoken")
+                        .or_else(|| opt_str(&j, "data.bdstoken"))
+                        .or_else(|| opt_str(&j, "bdstoken"))
+                        .unwrap_or_default();
+                    if !bdstoken.is_empty() {
+                        logged_in = true;
+                    }
+                }
             }
+            Err(_) => {}
+        }
+        if login_status_known && !logged_in {
+            return Err(need_login(
+                PanKind::Baidu,
+                "百度登录已失效：loginStatus 显示未登录（BDUSS 可能只是游客 Cookie 或网页会话已过期）。请在「账号」页重新网页登录百度网盘（登录成功后再点完成登录）",
+            ));
         }
 
         // sign / timestamp（逗号不能编码，surl 必须带 1 前缀）

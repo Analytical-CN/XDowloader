@@ -20,7 +20,7 @@ use serde_json::{json, Value};
 
 use super::{need_login, normalize_bearer_token, query_param, DirectLink, Entry, Env, Pan, PanError, PanKind, PanLink, PanResult, ShareSession};
 use crate::net::{with_query, Request};
-use crate::util::json::{arr, opt_bool, opt_str, str_or, u64_or};
+use crate::util::json::{arr, opt_bool, opt_i64, opt_str, str_or, u64_or};
 use crate::util::{md5_hex, now_ms, rand_hex};
 
 pub struct Xunlei;
@@ -232,23 +232,46 @@ impl<'a> ApiCtx<'a> {
             return Err(need_login(PanKind::Xunlei, "登录态已失效或未授权"));
         }
         // 错误对象：{"error":"...","error_code":..} / {"code":..,"message":..}
+        // 注意：restore 失败时仍会带 restore_status 字段，故还要看 error 是否非空且非 OK。
         if let Some(err) = opt_str(&v, "error") {
-            if !err.is_empty() && err != "OK" && v.get("files").is_none() && v.get("restore_status").is_none() {
-                return Err(map_api_error(&err, opt_str(&v, "error_description").as_deref()));
+            if !err.is_empty() && err != "OK" {
+                let code = opt_i64(&v, "error_code").filter(|c| *c != 0);
+                return Err(map_api_error(&err, opt_str(&v, "error_description").as_deref(), code));
             }
         }
         Ok(v)
     }
 }
 
-fn map_api_error(err: &str, desc: Option<&str>) -> PanError {
+fn map_api_error(err: &str, desc: Option<&str>, code: Option<i64>) -> PanError {
     let full = match desc {
         Some(d) if !d.is_empty() => format!("{} ({})", err, d),
         _ => err.to_string(),
     };
     let lower = full.to_ascii_lowercase();
+    let c = code.unwrap_or(0);
+    // 迅雷业务错误码（见 /tmp 参考 & 开源项目实录）：
+    //   11 = task_daily_create_limit「您今日的免费使用次数已达上限」——转存/云添加类每日限额，与登录态无关
+    //   9  = 验证码过期；10/16/4121/4122 = 登录令牌过期；5 = 文件不存在
+    if c == 11 || lower.contains("task_daily_create_limit") || full.contains("免费使用次数") {
+        return PanError::new(
+            "quota",
+            "迅雷今日免费次数已达上限（error 11：task_daily_create_limit）。转存/取链的每日免费额度用完，请明天再试或开通迅雷会员",
+        );
+    }
+    if c == 9 || lower.contains("captcha_expired") {
+        return PanError::new("api", "迅雷验证码已过期（error 9），请重试");
+    }
+    if matches!(c, 10 | 16 | 4121 | 4122) {
+        return need_login(PanKind::Xunlei, &format!("登录令牌已过期（error {}），请重新网页登录迅雷云盘", c));
+    }
     if lower.contains("unauthenticated") || lower.contains("unauthorized") || lower.contains("token") && lower.contains("expire") {
         need_login(PanKind::Xunlei, "登录态无效或已过期")
+    } else if lower.contains("captcha_invalid") || lower.contains("invalid captcha_sign") {
+        PanError::new(
+            "api",
+            format!("迅雷验证码身份校验失败（{}）。请重新网页登录迅雷云盘（账号页 → 网页登录 → 完成登录）以刷新网页身份", full),
+        )
     } else if lower.contains("pass_code") || full.contains("提取码") {
         PanError::new("passcode_wrong", format!("迅雷分享提取码错误（{}）", full))
     } else if lower.contains("not_found") || lower.contains("not found") || full.contains("不存在") {
@@ -560,5 +583,37 @@ fn mapped_file_id(rv: &Value, share_file_id: &str) -> Option<String> {
         }
         Value::Object(m) => m.get(share_file_id).and_then(|x| x.as_str()).map(|s| s.to_string()),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn error_code_11_is_daily_quota() {
+        let e = map_api_error("task_daily_create_limit", Some("您今日的免费使用次数已达上限"), Some(11));
+        assert_eq!(e.code, "quota");
+        assert!(e.message.contains("error 11"), "{}", e.message);
+    }
+
+    #[test]
+    fn error_code_login_expired() {
+        for c in [10i64, 16, 4121, 4122] {
+            let e = map_api_error("some_error", None, Some(c));
+            assert_eq!(e.code, "login_required", "code {}", c);
+        }
+    }
+
+    #[test]
+    fn error_code_9_captcha_expired() {
+        let e = map_api_error("some_error", None, Some(9));
+        assert!(e.message.contains("error 9"), "{}", e.message);
+    }
+
+    #[test]
+    fn captcha_invalid_is_actionable() {
+        let e = map_api_error("captcha_invalid", Some("client_id not match"), None);
+        assert!(e.message.contains("重新网页登录"), "{}", e.message);
     }
 }

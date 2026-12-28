@@ -90,7 +90,10 @@ pub fn dispatch(core: &Arc<Core>, method: &str, params: &Value) -> Result<Value,
                 pwd
             };
             let parser = pan::parser_for(link.kind);
-            let session = parser.open(&**core, &link, &passcode)?;
+            let session = parser.open(&**core, &link, &passcode).map_err(|e| {
+                core.diag("pan.parse", &format!("kind={} url={} code={} msg={}", link.kind.id(), url, e.code, e.message));
+                e
+            })?;
             Ok(json!({
                 "kind": link.kind.id(),
                 "label": link.kind.label(),
@@ -109,7 +112,10 @@ pub fn dispatch(core: &Arc<Core>, method: &str, params: &Value) -> Result<Value,
             )
             .map_err(|e| ApiError::bad_params(format!("dir 非法: {}", e)))?;
             let parser = pan::parser_for(session.kind);
-            let entries = parser.list_dir(&**core, &session, &dir)?;
+            let entries = parser.list_dir(&**core, &session, &dir).map_err(|e| {
+                core.diag("pan.list", &format!("kind={} share={} dir={} code={} msg={}", serde_json::to_string(&session.kind).unwrap_or_default(), session.share_id, dir.name, e.code, e.message));
+                e
+            })?;
             Ok(json!({"entries": entries}))
         }
         "pan.resolve" => {
@@ -122,7 +128,10 @@ pub fn dispatch(core: &Arc<Core>, method: &str, params: &Value) -> Result<Value,
             )
             .map_err(|e| ApiError::bad_params(format!("entry 非法: {}", e)))?;
             let parser = pan::parser_for(session.kind);
-            let link = parser.resolve(&**core, &session, &entry)?;
+            let link = parser.resolve(&**core, &session, &entry).map_err(|e| {
+                core.diag("pan.resolve", &format!("kind={} share={} file={} code={} msg={}", serde_json::to_string(&session.kind).unwrap_or_default(), session.share_id, entry.name, e.code, e.message));
+                e
+            })?;
             Ok(json!({"link": link}))
         }
         "pan.download" => {
@@ -135,7 +144,10 @@ pub fn dispatch(core: &Arc<Core>, method: &str, params: &Value) -> Result<Value,
             )
             .map_err(|e| ApiError::bad_params(format!("entry 非法: {}", e)))?;
             let parser = pan::parser_for(session.kind);
-            let link = parser.resolve(&**core, &session, &entry)?;
+            let link = parser.resolve(&**core, &session, &entry).map_err(|e| {
+                core.diag("pan.download", &format!("kind={} share={} file={} code={} msg={}", serde_json::to_string(&session.kind).unwrap_or_default(), session.share_id, entry.name, e.code, e.message));
+                e
+            })?;
             // 刷新直链只需会话 token + 条目本身；清空根目录列表，避免 tasks.json 被大目录撑爆
             let mut slim = session.clone();
             slim.entries = Vec::new();

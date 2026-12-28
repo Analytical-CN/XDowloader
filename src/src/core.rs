@@ -362,6 +362,21 @@ impl Core {
         }
     }
 
+    /// 追加一行诊断日志到 `<home>/diag.log`（超过 ~256KB 时清空重写），
+    /// 记录解析/取直链失败等「不会生成任务、否则无迹可查」的错误。
+    pub fn diag(&self, tag: &str, msg: &str) {
+        use std::io::Write;
+        let path = self.home.join("diag.log");
+        if let Ok(meta) = std::fs::metadata(&path) {
+            if meta.len() > 256 * 1024 {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+            let _ = writeln!(f, "{} [{}] {}", crate::util::now_secs(), tag, msg);
+        }
+    }
+
     pub fn save_cookies(&self) {
         let list = self.jar.snapshot();
         if let Ok(v) = serde_json::to_value(&list) {

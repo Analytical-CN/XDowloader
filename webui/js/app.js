@@ -907,7 +907,9 @@
   }
 
   // 各家「登录态」标志性 Cookie 名（CookieJar 里出现这些才算检测到登录字段）
-  var LOGIN_COOKIE_MARKS = { baidu: ['BDUSS'], uc: ['__puus'], quark: ['__puus'] };
+  // 各家「登录态」标志性 Cookie 名。注意：百度连游客也会发 BDUSS，不能用它判断已登录
+  // （百度是否登录以取直链时 loginStatus 校验为准）。
+  var LOGIN_COOKIE_MARKS = { uc: ['UDRIVE_TRANSFER_SESS', '__puus'], quark: ['__puus'] };
 
   function renderAuth() {
     var wrap = $('#authList');
@@ -934,7 +936,7 @@
         statusText = '检测到登录 Cookie：' + hitMarks.join('、') + '（域 ' + domain + '，共 ' + names.length + ' 项；若已过期请重新网页登录）';
       } else if (hasCookieInJar) {
         statusBadge = '<span class="badge gray">仅普通 Cookie</span>';
-        statusText = 'CookieJar 有该域 ' + names.length + ' 项 Cookie，但未检测到登录字段（可能尚未登录）';
+        statusText = 'CookieJar 有该域 ' + names.length + ' 项 Cookie，未检测到登录标志字段（可能尚未登录；有效性以取直链时校验为准）';
       } else {
         statusBadge = '<span class="badge gray">未登录</span>';
         statusText = '尚未保存登录信息';
