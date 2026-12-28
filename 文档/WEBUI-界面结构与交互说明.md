@@ -18,6 +18,9 @@
   `prefers-reduced-motion` 全部降为近零；`prefers-contrast: more` 提高边框/文字对比。
 - **响应式**：移动优先（≤400px 隐藏工具按钮文字；≥640px 工具栏横排、弹窗居中、内容左右 20px）。
   已在 390×844 下检查四个页签 `scrollWidth == innerWidth`（无横向溢出）。
+- **顶栏**：左侧 Logo + 标题 `XDowloader` + 副标题「作者 Analytical_CN · 版本号」（`#appVer`，由 `sys.info.version` 填充）；
+  窄屏（<640px）副标题隐藏「多功能下载器」只留「作者 · 版本」，≥640px 完整显示；右侧为主题切换按钮。
+  360/390/400/640 宽度实测无溢出、无遮挡（400px 下副标题宽 166px）。
 
 ## 2. 页面结构（四个底部页签 + 支持开发者子页）
 

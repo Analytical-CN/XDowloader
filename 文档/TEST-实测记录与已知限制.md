@@ -123,7 +123,7 @@ cd src && cargo test
 
 ## 11. 补记（2026-12-29：支持开发者页面 / 首次下载弹窗 / 发版链与加固）
 
-- **WebUI（jsdom，`node tools/ui-smoke.js`）**：32 项断言全部通过——支持开发者页入口/返回/页签高亮、
+- **WebUI（jsdom，`node tools/ui-smoke.js`）**：35 项断言全部通过——**顶栏副标题注明「作者 Analytical_CN · 版本号」**（主标题仍为 XDowloader、保留 `#appVer`）、支持开发者页入口/返回/页签高亮、
   收款码图片存在且引用 `assets/support-wechat.jpg`、保存收款码调用 `XD.saveSupportQr()`、下载成功后弹窗
   （标题「支持开发者」、文件名、「关闭」「不再显示」两按钮）、「关闭」仅关本次并下次再弹、
   「不再显示」写入 `localStorage.xd_support_prompt_dismissed` 后不再弹、开关重开、点击弹窗收款码进入支持页、`__xdBack` 返回设置页。
@@ -134,3 +134,5 @@ cd src && cargo test
   `交付/XDowloader/XDowloader-0.1.9.apk`。产物哈希、签名、包名/versionCode/versionName、加固特征与设备推送文件哈希
   由 `verify` / 校验器确认（详见 `RELEASE-发版链与加固流程.md`）。
 - **未做**：加固后 APK 的真机安装与手工运行验证（R12 不自动安装；由用户安装 `交付/XDowloader/XDowloader-0.1.9.apk` 后确认）。
+
+- **顶栏实测（chromium headless）**：360/390/400/640 宽度下顶栏副标题无溢出/无遮挡（400px 下副标题宽 166px，品牌区右缘 236px，主题按钮左缘 344px；≥640px 显示「多功能下载器」）。

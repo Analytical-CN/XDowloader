@@ -98,6 +98,10 @@ const resources = {
   check(!!$('#page-support'), '存在支持开发者页面 #page-support');
   check(!!$('#supportEntry'), '设置页存在支持开发者入口 #supportEntry');
   check($('#supportQr').getAttribute('src') === 'assets/support-wechat.jpg', '页面收款码引用 assets/support-wechat.jpg');
+  const brandSub = $('.topbar .brand-text .sub');
+  check(!!brandSub && brandSub.textContent.indexOf('作者 Analytical_CN') >= 0 && brandSub.textContent.indexOf('XDowloader') < 0, '顶栏副标题注明作者 Analytical_CN');
+  check($('.topbar h1').textContent === 'XDowloader', '顶栏主标题保持 XDowloader');
+  check(!!$('.topbar #appVer'), '顶栏保留版本号显示位');
   check($('#modalWrap').classList.contains('hidden'), '初始无弹窗');
   check(window.localStorage.getItem('xd_support_prompt_dismissed') === null, '初始未设置「不再显示」');
 

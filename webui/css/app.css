@@ -148,6 +148,7 @@ code {
 .topbar.scrolled { border-bottom-color: var(--border); }
 
 .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.brand-text { min-width: 0; }
 
 .logo {
   width: 42px;
@@ -184,6 +185,17 @@ code {
   display: flex;
   align-items: center;
   gap: 5px;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.brand-text .sub > span { flex: none; }
+.brand-text .sub #appVer { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
+/* 窄屏顶栏只留「作者 · 版本」，宽屏（≥640px）再显示「多功能下载器」 */
+.brand-text .sub-tag { display: none; }
+@media (min-width: 640px) {
+  .brand-text .sub-tag { display: inline-flex; align-items: center; gap: 5px; }
 }
 
 .brand-text .dot { opacity: 0.5; }
