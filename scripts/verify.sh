@@ -60,7 +60,7 @@ badge = p.stdout
 if f"package: name='{os.environ['XD_PACKAGE']}'" not in badge: fail("APK 包名不符")
 if f"versionCode='{want_code}'" not in badge: fail(f"APK versionCode 不符（期望 {want_code}）")
 if f"versionName='{version}'" not in badge: fail(f"APK versionName 不符（期望 {version}）")
-if "sdkVersion:'26'" not in badge: fail("APK minSdk 不符（期望 26）")
+if "minSdkVersion:'26'" not in badge: fail("APK minSdk 不符（期望 26）")
 p = subprocess.run([os.environ["XD_JAVA"], "-jar", str(bt / "lib/apksigner.jar"), "verify", str(apk)],
                    capture_output=True, text=True, timeout=90)
 if p.returncode != 0: fail("APK 签名校验失败: " + (p.stderr or p.stdout)[-200:])
