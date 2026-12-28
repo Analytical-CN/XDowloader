@@ -388,7 +388,8 @@
       nums.push('<b>' + fmtSize(t.downloaded) + '</b>');
     }
     if (t.state === 'running') {
-      nums.push('<span class="speed">' + (t.speed > 0 ? fmtSpeed(t.speed) : '连接中…') + '</span>');
+      // 下到过数据后速度暂时为 0 是正常的（分片收尾/换连接/上游临时卡顿），显示 0 B/s 而不是闪烁的“连接中…”
+      nums.push('<span class="speed">' + (t.speed > 0 ? fmtSpeed(t.speed) : (t.downloaded > 0 ? '0 B/s' : '连接中…')) + '</span>');
       if (t.eta > 0) nums.push('<span>· 剩余 ' + fmtEta(t.eta) + '</span>');
     } else if (t.state === 'paused') {
       nums.push('<span>· 已暂停</span>');

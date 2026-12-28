@@ -133,6 +133,22 @@ impl DlState {
         let g = self.url.lock().unwrap();
         (g.0.clone(), g.1.clone())
     }
+    /// 记录一次连接异常/重试到 core.diag（供事后区分上游断连、超时、403 等）
+    fn diag_retry(&self, stage: &str, seg: &Seg, extra: &str) {
+        let name = self.handle.rec.lock().map(|r| r.name.clone()).unwrap_or_default();
+        self.core.diag(
+            "dl.retry",
+            &format!(
+                "task={} stage={} seg={}-{} pos={} {}",
+                name,
+                stage,
+                seg.start,
+                seg.end.load(Ordering::Relaxed),
+                seg.pos.load(Ordering::Relaxed),
+                extra
+            ),
+        );
+    }
     fn set_error(&self, msg: impl Into<String>) {
         let mut e = self.err.lock().unwrap();
         if e.is_none() {
@@ -280,6 +296,7 @@ fn download_seg(dl: Arc<DlState>, seg: Arc<Seg>) {
                     return;
                 }
                 attempt += 1;
+                dl.diag_retry("open", &seg, &format!("attempt={} err={}", attempt, e));
                 if attempt > MAX_ATTEMPTS {
                     dl.set_error(format!("下载连接失败：{}", e));
                     seg.claimed.store(false, Ordering::Relaxed);
@@ -296,6 +313,7 @@ fn download_seg(dl: Arc<DlState>, seg: Arc<Seg>) {
             // 服务端忽略了 Range（或本来就不支持）：从 0 开始的流，跳过 pos 字节
         } else if matches!(st, 401 | 403 | 404 | 410 | 451) {
             let msg = format!("直链返回 HTTP {}", st);
+            dl.diag_retry("expired", &seg, &format!("status={}", st));
             match dl.refresh() {
                 Ok(()) => {
                     attempt += 1;
@@ -324,6 +342,7 @@ fn download_seg(dl: Arc<DlState>, seg: Arc<Seg>) {
             return;
         } else if st == 429 || st >= 500 {
             attempt += 1;
+            dl.diag_retry("http", &seg, &format!("status={} attempt={}", st, attempt));
             if attempt > MAX_ATTEMPTS {
                 dl.set_error(format!("直链返回 HTTP {}", st));
                 seg.claimed.store(false, Ordering::Relaxed);
@@ -362,6 +381,7 @@ fn download_seg(dl: Arc<DlState>, seg: Arc<Seg>) {
                 Ok(n) => n,
                 Err(e) => {
                     attempt += 1;
+                    dl.diag_retry("read", &seg, &format!("attempt={} err={}", attempt, e));
                     if attempt > MAX_ATTEMPTS {
                         dl.set_error(format!("下载中断：{}", e));
                         seg.claimed.store(false, Ordering::Relaxed);
@@ -380,6 +400,7 @@ fn download_seg(dl: Arc<DlState>, seg: Arc<Seg>) {
                     break;
                 }
                 attempt += 1;
+                dl.diag_retry("eof", &seg, &format!("attempt={} http={} ", attempt, st));
                 if attempt > MAX_ATTEMPTS {
                     dl.set_error("连接提前结束（文件未下载完整）".to_string());
                     seg.claimed.store(false, Ordering::Relaxed);
@@ -610,6 +631,7 @@ fn run_inner(core: Arc<Core>, handle: Arc<TaskHandle>) -> Result<(), String> {
     let start = Instant::now();
     let mut last_tick = Instant::now();
     let mut last_dl = dl.downloaded.load(Ordering::Relaxed);
+    let mut last_speed: u64 = 0;
     let mut last_emit = Instant::now() - Duration::from_secs(1);
     let mut last_persist = Instant::now();
     loop {
@@ -617,21 +639,21 @@ fn run_inner(core: Arc<Core>, handle: Arc<TaskHandle>) -> Result<(), String> {
         let now = Instant::now();
         let cur = dl.downloaded.load(Ordering::Relaxed);
         let dt = now.duration_since(last_tick).as_secs_f64();
-        let speed = if dt > 0.0 { ((cur.saturating_sub(last_dl)) as f64 / dt) as u64 } else { 0 };
-        if dt >= 0.25 {
+        // 0.8s 窗口平均速度：比 150ms 瞬时值稳定，避免偶发空窗被显示成 0
+        if dt >= 0.8 {
+            last_speed = ((cur.saturating_sub(last_dl)) as f64 / dt) as u64;
             last_tick = now;
             last_dl = cur;
-            handle.speed.store(speed, Ordering::Relaxed);
-            {
-                let mut r = handle.rec.lock().unwrap();
-                r.downloaded = cur;
-            }
+            handle.speed.store(last_speed, Ordering::Relaxed);
+        }
+        {
+            let mut r = handle.rec.lock().unwrap();
+            r.downloaded = cur;
         }
         // 同步实时分片 + 节流事件
         if now.duration_since(last_emit) >= Duration::from_millis(350) {
             last_emit = now;
             *handle.runtime_segs.lock().unwrap() = snapshot(&segs);
-            handle.speed.store(speed, Ordering::Relaxed);
             core.emit_handle(&handle);
         }
         if now.duration_since(last_persist) >= Duration::from_millis(2000) {
