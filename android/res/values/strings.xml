@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">XDowloader</string>
+    <string name="login_title">网页登录</string>
+    <string name="login_done">完成登录</string>
+    <string name="download_channel">下载任务</string>
+    <string name="download_notice">XDowloader 正在为你下载文件</string>
+</resources>

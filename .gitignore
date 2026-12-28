@@ -1,0 +1,12 @@
+# 构建产物与运行期状态（发版链规范 §4）
+/build/
+/dist/
+/.framework/
+/version-state/
+/.release/
+/android/out/
+/src/target/
+/.workbuddy/
+__pycache__/
+*.pyc
+*.tmp

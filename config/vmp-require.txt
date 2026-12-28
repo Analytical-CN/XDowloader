@@ -1,0 +1,6 @@
+# XDowloader 强制 VMP 清单（apkshield --vmp-require，每行 Lcls; / Lcls;->name / 精确签名，# 注释）。
+# 钉住 WebView 桥与入口 Activity；类级规则自动跳过 <init>/<clinit>。
+Lcom/analytical/xdowloader/MainActivity;
+Lcom/analytical/xdowloader/LoginActivity;
+Lcom/analytical/xdowloader/Bridge;
+Lcom/analytical/xdowloader/DownloadService;

@@ -1,0 +1,39 @@
+[package]
+name = "xd-core"
+version = "0.1.8"
+edition = "2021"
+description = "XDowloader 核心：多网盘解析 / GitHub 镜像 / 高性能分片下载引擎（跨平台，无 Android 依赖）"
+license = "GPL-3.0-only"
+authors = ["Analytical_CN"]
+
+[lib]
+name = "xd_core"
+path = "src/lib.rs"
+
+[[bin]]
+name = "xd"
+path = "src/main.rs"
+
+[dependencies]
+# TLS：纯 Rust（rustls + ring），不依赖系统 OpenSSL，Android / Linux / Windows 行为一致
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+webpki-roots = "1"
+# 数据与配置
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# gzip / deflate 解码（蓝奏反爬页、各类 API 压缩响应）
+flate2 = "1"
+# 蓝奏优享 AES-128-ECB（PKCS5/PKCS7）
+aes = "0.8"
+cipher = "0.4"
+# 杂项
+crc32fast = "1"
+md-5 = "0.10"
+url = "2"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = true
+panic = "abort"

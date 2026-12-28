@@ -1,0 +1,122 @@
+# TEST 实测记录与已知限制
+
+测试时间：2026-12-29 · 环境：Linux x86_64 开发机（Rust 1.100.0，cargo 离线缓存 + rsproxy）、
+Android 12（vivo V1981A）与 Android 16（TB322FC 平板，均为 arm64-v8a）。
+样本链接来自公开分享，仅用于验证协议；部分分享可能随时失效。
+
+## 1. 自动化测试
+
+```
+cd src && cargo test
+# lib 单元测试 16 项：md5/时间/HTTP Date/文件名清洗/文件名校验/宽松 JSON/123 key 归一化与 uid 解码/
+#                   acw 形状/蓝奏优享 AES 向量/GitHub URL 变体与 expanded_assets 解析/探测 Content-Range 解析...
+# tests/pan_detect.rs 7 项：七家网盘链接识别与提取码解析（含百度 surl 去 1、123 多镜像域、蓝奏文件夹排除）
+```
+
+## 2. 网盘解析实测（CLI `xd parse` / `xd download`）
+
+| 网盘 | 样本 | 结果 |
+|---|---|---|
+| 夸克 | `pan.quark.cn/s/9ebacacab108` pwd `ub2F` | 列表✅ 子目录✅ 直链✅ 下载 277,471,735B✅（8 连接，约 5MB/s） |
+| UC | `drive.uc.cn/s/587e1f2663794?public=1` | 列表✅；匿名直链返回 31001 → 正确映射 `login_required`（需 Cookie） |
+| 百度 | `pan.baidu.com/s/1mnhIu7tA1ov9qTiFS8AhBw?pwd=e9ms` | verify✅ wxlist✅（`/ai跳舞/6.24.zip`）；无登录直链 → `login_required`；错误提取码 errno -9 |
+| 123 | `www.123865.com/s/qEyA-dFi3H?pwd=L2AX` | 列表✅（392MB exe）；traffic/check code 0，download/info 5112 → `login_required`；另一目录分享 `AKYRVv-lZuov` 列表✅ |
+| 迅雷 | `pan.xunlei.com/s/VOnLXAa243w69cQDYnaiDNuWA1?pwd=ryuy` | 游客 captcha+分享列表✅（目录「AI指令合集」）；子文件压缩包无直链且未登录 → `login_required`；`SENSITIVE_RESOURCE` 等状态映射已覆盖 |
+| 蓝奏云 | `wwbdm.lanzoub.com/iiRuo4hv1jeh` | 反爬 acw✅ iframe 签名✅ ajax✅ 302 CDN✅ **下载 3,982,142B 完成** |
+| 蓝奏优享 | `www.ilanzou.com/s/gBXxe5X6` | 根目录✅ 子目录 471 项✅ 文件条目→redirect 302→CDN✅ **下载 277,271B 完成**（与 HEAD Content-Length 一致） |
+
+## 3. GitHub 镜像实测
+
+- `github.com/BurntSushi/ripgrep/releases/latest`：API 解析 34 个资源（tag 16.0.0）✅；
+- 镜像并发探测：部分候选域名 DNS 失败被跳过，`gh-proxy.org` 822ms 胜出；
+- 下载 `ripgrep-16.0.0-x86_64-unknown-linux-musl.tar.gz` → 2,230,229B，`tar tzf` 校验✅；
+- `raw.githubusercontent.com/.../README.md`：jsDelivr/fastly + 镜像候选生成✅，探测选优✅。
+
+## 4. 下载引擎实测
+
+| 场景 | 方法 | 结果 |
+|---|---|---|
+| 多连接 Range 完整性 | 本地 Python Range 服务器，24MiB，8 连接 | 完成文件 md5 与源文件一致；速度 >100MB/s（本机回环） |
+| 暂停/恢复落盘 | 4 连接 + 限速服务器，下载到 ~15% 暂停 | `paused` 时 segments=16、downloaded=3,932,160 写入 tasks.json |
+| 杀进程后恢复 | kill -9 核心进程后重启 `serve` | 任务自动变为 `paused` 且进度保持；`resume` 后完成，md5 一致 |
+| JSONL 协议 | Python 驱动 `xd serve`（add / pause / list / resume + 事件流） | 应答按 id 配对、事件推送正常、无阻塞 |
+| 真实网盘 | 夸克 264.62MB / 蓝奏 PDF / 蓝奏优享 TXT / GitHub 资源 | 全部完成且大小正确 |
+
+## 5. Android
+
+- `scripts/build-core.sh android`：交叉编译成功，产物 ELF 64-bit LSB pie executable ARM aarch64（Android 34，NDK r30），2.67MB；
+- 真机运行核心二进制（adb push 到 `/data/local/tmp/xdtest`，未安装 APK）：
+  - Android 12：版本输出、蓝奏解析（TLS + gzip + acw）✅；
+  - Android 16：版本输出、123 解析✅；
+- `bash android/build.sh`：aapt2 / javac（--release 8）/ d8 / zipalign / apksigner 全部通过；
+  `aapt2 dump badging`：`com.analytical.xdowloader`，versionCode 103，versionName 0.1.3，minSdk 26，targetSdk 36；
+- APK 结构确认：`classes.dex`、`lib/arm64-v8a/libxd-core.so`、`assets/web/{index.html,css,js}`、`META-INF/` 签名齐全。
+
+## 6. WebUI
+
+- Playwright + Chromium headless（390×844，mock `window.XD`）：四页签渲染、网盘目录栈、GitHub 解析、下载动作、
+  账号状态与内联表单、设置页；JS 错误 0；无横向溢出；深色/浅色主题截图检查通过。
+
+## 7. 已知限制与未实测项
+
+1. **UC / 百度带登录 Cookie 的直链成功路径**：协议与解析代码已实现（UC `data[].download_url`、
+   百度 `data.list[].dlink`），但开发环境没有真实登录账号，未做端到端成功实测；未登录分支已实测。
+2. **123 / 迅雷带 Authorization 的成功路径**：同理未实测；返回错误码映射与提示已按文档/参考实现覆盖。
+   这两个网盘的 Authorization 需在「账号 → 手动填写凭据」或 `xd auth set` 注入。
+3. **迅雷转存 / rename 路径**：接口与节奏（settings → 等 1s → restore → trace_file_ids → files/{id}，
+   压缩类 rename 后取链）按逆向笔记实现，未用真实 Bearer 跑通。
+4. **百度子目录**：`wxlist` 传 `dir` 参数的逻辑未用多级目录样本验证。
+5. **蓝奏云文件夹分享**（`/b...`、`/tp/...`）未支持。
+6. **未做文件内容校验**（MD5/ETag 只记录未比对）。
+7. **桌面浏览器打开 WebUI** 仅预览（无本地 HTTP 桥），实际功能需在 APK 内或使用 `xd` CLI。
+8. **APK 未在真机安装验证 UI 交互**：按工作空间规则未自动安装；核心二进制与界面（mock 自动化）已分别验证。
+   Android 外壳 Java 代码经编译/d8/签名通过，若安装后出现 WebView 兼容问题优先检查系统 WebView 版本。
+
+## 8. 补充（2026-12-29 晚，v0.1.3，Y700 真机）
+- 修复 Android 15+ 强制 edge-to-edge 下顶栏/底栏被系统栏遮挡：MainActivity 给根布局按 systemBars|displayCutout 加内边距。
+- 修复「网页登录成功但 UI 仍显示未登录」：CoreClient 增加同步请求 `requestSync`，LoginActivity 等待 `cookies.import`
+  （以及 123/迅雷 localStorage/Cookie 中的 authorToken/sso-token → `auth.set authorization`）落盘后才结束；
+  `cookies.import` 现在会发 `auth.changed` 事件；前端 `login.finished` 立即刷新并延迟 500ms/1500ms 再兜底刷新，
+  `app.resume` 也刷新账号状态；`onActivityResult` 仅在确实从 `openLogin` 打开登录页时才派发事件。
+- Y700（TB322FC，Android 16，1904×3040）真机验证：安装 0.1.3 → 系统分享蓝奏链接自动填入 → 解析 →
+  下载完成 3.80MB PDF，文件与源 md5 一致（e32b4648…）；未授权「所有文件访问」时保存到应用专属外部目录。
+
+## 9. 补记（v0.1.4 → 0.1.6，迅雷登录态专项，Y700 真机端到端打通）
+此前第 7 节「迅雷转存/rename 未用真实 Bearer 跑通」已解除，结论如下：
+
+- **存错令牌**：旧版登录页抓 localStorage 里第一个含 token 的键，实际存成了 `USER_PRIVILEGE_USER_SECURITY_TOKEN_*`
+  （`{"expired_at":..,"uid":..}`）。迅雷网页真正的凭据是 `{"token_type":"Bearer","access_token":"<JWT>"}`。
+- **验证码三方一致**：登录态请求必须 `x-client-id: Xqp0kJBXWhwaTpB6`（网页端，非 alist 的 `Xp6vsxz_7IYVw2BB`），
+  且 `x-device-id`、`captcha/init` 的 `client_id/device_id/meta.captcha_sign` 三者同源；否则返回
+  `captcha_invalid: client_id not match`。网页端 `captcha_sign` 盐表与 alist 不同（实测无法用 alist 盐推导）。
+- **解决**：`android/assets/login_hook.js` 在登录页注入 XHR/fetch 钩子，截获网页自己发出的 `captcha/init` 请求体
+  （完整 `meta`）与 `Authorization` 头，点「完成登录」时随 `auth.set` 一起存为 `authorization` + `web_sign`；
+  核心 `ApiCtx::login()` 用 `web_sign` 申请 `captcha_token` 并复用其 `device_id`。捕获的 `meta` 约 12 分钟后仍可换取新
+  `captcha_token`（TTL 300s），过期后重新网页登录即可刷新。
+- **分享列表/目录仍走游客身份**：带登录态的 `client_id` 调 `/drive/v1/share` 反而报 `client_id not match`，
+  因此 `ApiCtx::guest()` 只用于 list/share，`ApiCtx::login()` 只用于取直链（files / restore / rename / delete）。
+- **转存副本自动清理**：`PATCH rename` 拿到 CDN 直链后立即可 `DELETE /drive/v1/files/{id}?space=&with_folder=false`
+  （`delete:/drive/v1/files`），实测删除后直链仍返回 206（CDN 直链与网盘条目解耦），云盘根目录无残留；
+  同号分支（用户自己的原文件）不删。
+- **真机验证（Y700，0.1.6）**：分享 `pan.xunlei.com/s/VOsLwB-...?pwd=79kt` → 解析出文件夹 `FH6` → 打开见 `FH6.zip 731MB`
+  → 下载任务 8 连接 ~5 MB/s 运行 → 暂停 → 取消并删除临时文件，设备与云盘均已清理干净。
+  验证手段为 `uiautomator dump` 视图树 + `logcat`（XDLogin 诊断日志 `rawJs/payloadLen/lsKeys/capLen/authLen`）+ 核心
+  `tasks.json`/`auth.json`，未使用截屏。
+
+## 10. 补记（v0.1.7，其余网盘登录态盘点）
+迅雷的修复**不是**所有网盘通用的：迅雷专属的是网页 captcha 身份（`login_hook.js` + `web_sign` + 网页 `client_id`
++ 同源 `device_id` + 转存副本清理），其它家没有这套机制。但下列通用能力对所有网盘生效：登录页 Cookie/令牌
+回传同步（`requestSync`）、`cookies.import` 落盘 + `auth.changed`、`auth.set` 归一化 Bearer/JSON、CookieJar 按域
+自动随请求携带、UI 登录状态刷新。
+
+各家登录态机制与状态（v0.1.7）：
+| 网盘 | 机制 | 主要路径 | 现状 |
+|---|---|---|---|
+| 夸克 | Cookie（可选） | 游客可直链 | 网页登录 Cookie 进 Jar 自动带；无专属登录逻辑 |
+| UC | Cookie（`__puus` 等） | 列表匿名，直链需登录 | 已改为纯靠 Jar 自动带 Cookie（不再手工拼）；区分「未登录」/「已登录但失效」提示；访客分支已实测 |
+| 百度 | `BDUSS`/`STOKEN` Cookie | 列表匿名，直链需登录 | 新增 `Request::skip_jar_cookies`：首页/verify/分享页/wxlist/tplconfig 不带登录 Cookie（防风控），仅 loginStatus/sharedownload 携带；假 Cookie 实测列表正常、取链正确报 9019 |
+| 123 | `Authorization`（authorToken/sso-token） | 列表匿名，受限/大文件需登录 | 登录页从 localStorage/Cookie 抓令牌 + `normalize_bearer_token`；真实成功路径未实测 |
+| 迅雷 | 网页 `access_token` + captcha 身份 | 列表匿名，直链需登录 | 已端到端打通（见第 9 节） |
+| 蓝奏云 / 蓝奏优享 | 无需登录 | 匿名全流程 | 无需处理 |
+
+仍需真实账号验证的成功路径：UC 带真实 Cookie 取链、百度带真实 BDUSS/STOKEN 取链、123 带真实 authorToken 取链。

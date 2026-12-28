@@ -1,0 +1,20 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 向下箭头 -->
+    <path
+        android:pathData="M54,28 L54,62 M54,62 L40,48 M54,62 L68,48"
+        android:strokeColor="#2DD4BF"
+        android:strokeWidth="6.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <!-- 托盘 -->
+    <path
+        android:pathData="M34,68 L34,76 Q34,80 38,80 L70,80 Q74,80 74,76 L74,68"
+        android:strokeColor="#E2E8F0"
+        android:strokeWidth="5.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>
