@@ -452,27 +452,33 @@ impl Core {
     }
 
     /// 从管理器移除（不删已完成的成品文件）。`delete_file` 同时删除成品。
-    pub fn remove_task(self: &Arc<Self>, id: &str, delete_file: bool) -> bool {
+    /// 删除成品失败（如被其它应用占用/无权限）时返回 Err，且保留任务记录以便重试。
+    pub fn remove_task(self: &Arc<Self>, id: &str, delete_file: bool) -> Result<bool, String> {
         let h = { self.tasks.lock().unwrap().handles.get(id).cloned() };
         let h = match h {
             Some(h) => h,
-            None => return false,
+            None => return Ok(false),
         };
         if h.active.load(Ordering::SeqCst) {
             // 运行中不允许直接移除，走取消
-            return self.cancel_task(id);
+            return Ok(self.cancel_task(id));
         }
-        if delete_file {
+        let (file_path, part_path) = {
             let rec = h.rec.lock().unwrap();
-            if let Some(fp) = &rec.file_path {
-                let _ = std::fs::remove_file(fp);
+            (rec.file_path.clone(), rec.part_path.clone())
+        };
+        if delete_file {
+            if let Some(fp) = &file_path {
+                match std::fs::remove_file(fp) {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(format!("删除文件失败（{}）：{}", fp, e)),
+                }
             }
-            let _ = std::fs::remove_file(&rec.part_path);
-        } else {
-            let _ = std::fs::remove_file(&h.rec.lock().unwrap().part_path);
         }
+        let _ = std::fs::remove_file(&part_path);
         self.remove_task_internal(id);
-        true
+        Ok(true)
     }
 
     pub fn remove_task_internal(self: &Arc<Self>, id: &str) -> bool {

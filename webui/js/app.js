@@ -405,8 +405,10 @@
       acts.push('<button class="icon-action" data-act="resume" title="继续下载">' + icon('play') + '</button>');
       acts.push('<button class="icon-action danger" data-act="remove" title="移除任务">' + icon('trash') + '</button>');
     } else if (t.state === 'done') {
+      if (t.file_path) acts.push('<button class="btn primary xs" data-act="open">' + icon('file') + '打开</button>');
       acts.push('<button class="icon-action" data-act="info" title="文件位置">' + icon('folder') + '</button>');
-      acts.push('<button class="icon-action danger" data-act="remove" title="移除记录（不删除文件）">' + icon('trash') + '</button>');
+      if (t.file_path) acts.push('<button class="icon-action danger" data-act="delete_file" title="删除已下载的文件">' + icon('trash') + '</button>');
+      acts.push('<button class="icon-action" data-act="remove" title="仅移除记录（保留文件）">' + icon('x') + '</button>');
     }
 
     var msgHtml = '';
@@ -532,6 +534,24 @@
     } else if (act === 'cancel') {
       confirmModal('取消下载', '将停止下载并删除未完成的临时文件，确定取消「' + t.name + '」？', '取消下载', function () {
         call('download.cancel', { id: id }).catch(function (e) { toast(errMsg(e), 'err'); });
+      });
+    } else if (act === 'open') {
+      var fp = t.file_path || '';
+      if (!fp) { toast('没有可打开的文件', 'err'); return; }
+      if (!hasNative || !window.XD || !window.XD.openFile) { toast('用其他应用打开需要在 XDowloader APK 中使用', 'err'); return; }
+      try {
+        window.XD.openFile(fp);
+      } catch (e) {
+        toast('无法打开文件：' + errMsg(e), 'err');
+      }
+    } else if (act === 'delete_file') {
+      confirmModal('删除文件', '将永久删除已下载的文件「' + (t.name || '') + '」并移除任务记录，不可恢复。', '删除', function () {
+        call('download.remove', { id: id, delete_file: true }).then(function () {
+          removeTaskCard(id);
+          toast('已删除文件', 'ok');
+        }).catch(function (e) {
+          toast('删除失败：' + errMsg(e), 'err');
+        });
       });
     } else if (act === 'remove') {
       var isDone = t.state === 'done';

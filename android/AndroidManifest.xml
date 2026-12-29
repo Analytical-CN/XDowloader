@@ -58,6 +58,13 @@
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
 
+        <!-- 只读文件提供者：已下载文件经 content:// 临时授权给系统其它应用打开（exported=false） -->
+        <provider
+            android:name=".DownloadFileProvider"
+            android:authorities="com.analytical.xdowloader.files"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
         <!-- 下载期间的前台服务，降低后台被系统冻结/杀掉进程的概率 -->
         <service
             android:name=".DownloadService"

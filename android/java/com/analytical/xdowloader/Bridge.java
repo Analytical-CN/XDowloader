@@ -31,6 +31,12 @@ public final class Bridge {
         act.startSilentLogin(pan, url);
     }
 
+    /** 用系统其他应用打开已下载文件（content:// + ACTION_VIEW，由系统选择打开方式）。 */
+    @JavascriptInterface
+    public void openFile(String path) {
+        act.openDownloadedFile(path);
+    }
+
     /** 设备与存储状态：{version, platform, sdk, storageGranted, downloadDir, coreRunning, appVersion} */
     @JavascriptInterface
     public String deviceInfo() {

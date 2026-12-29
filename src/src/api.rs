@@ -245,9 +245,11 @@ pub fn dispatch(core: &Arc<Core>, method: &str, params: &Value) -> Result<Value,
             Ok(json!({"ok": core.cancel_task(&id)}))
         }
         "download.remove" => {
+            // delete_file=true：同时删除已下载的成品文件（完成态在列表里点「删除」走这里）
             let id = need_str(p, "id")?;
             let del = p.get("delete_file").and_then(|v| v.as_bool()).unwrap_or(false);
-            Ok(json!({"ok": core.remove_task(&id, del)}))
+            let ok = core.remove_task(&id, del).map_err(|e| ApiError::new("io", e))?;
+            Ok(json!({"ok": ok, "deleted_file": del}))
         }
         "download.pause_all" => {
             let ids: Vec<String> = core.list_tasks().into_iter().filter(|t| t.state == "running" || t.state == "queued").map(|t| t.id).collect();
@@ -262,7 +264,7 @@ pub fn dispatch(core: &Arc<Core>, method: &str, params: &Value) -> Result<Value,
         "download.clear_done" => {
             let ids: Vec<String> = core.list_tasks().into_iter().filter(|t| t.state == "done").map(|t| t.id).collect();
             for id in &ids {
-                core.remove_task(id, false);
+                let _ = core.remove_task(id, false);
             }
             Ok(json!({"ok": true, "count": ids.len()}))
         }

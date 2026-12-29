@@ -190,3 +190,21 @@ cd src && cargo test
 - **可观测性**：引擎在 open 失败 / read 失败 / 提前 EOF / 429|5xx / 403 刷新直链 时写 `diag.log`（`[dl.retry] task=… stage=open|read|eof|http|expired seg=… pos=… attempt=… err=…`），
   下次能直接用数据区分“上游断流 / 超时 / 403 / 自己网络”。
 - 版本：本地构建 0.1.10-dev5（110005）已装 Y700；cargo 32 项 + ui-smoke 35 项通过。
+
+## 15. 补记（2026-12-29 14:0x，下载完成后可直接打开 + 列表内直接删除文件，0.1.10-dev6）
+- **打开已下载文件（只交给系统其他应用，不自己做解析）**：
+  - 新增 `android/.../DownloadFileProvider.java`（ContentProvider，authorities `com.analytical.xdowloader.files`，`exported=false`、`grantUriPermissions=true`）：
+    `content://com.analytical.xdowloader.files/read?path=<绝对路径>` → `openFile` 只读返回 FD；`getType` 用 `MimeTypeMap` 按扩展名给 MIME（未知 `application/octet-stream`）；
+    路径白名单限定公共存储 / 应用目录，避免成为任意文件读取器。
+  - `MainActivity.openDownloadedFile(path)`：校验文件存在 → `Intent.ACTION_VIEW` + `FLAG_GRANT_READ_URI_PERMISSION` + `ClipData` → `Intent.createChooser(…, "用其他应用打开")`；
+    `Bridge.openFile(path)` 暴露给前端 `window.XD.openFile`。
+  - WebUI：done 任务卡片新增「打开」按钮（主按钮），点击调用 `XD.openFile(file_path)`；文件不存在/无可用应用/异常都给 toast。
+  - 真机（Y700）验证：`content` 读取 provider 返回 ZIP 头 `PK\x03\x04`；`am start -a VIEW -d content://… -t application/zip --grant-read-uri-permission` 弹出系统 `com.zui.resolver/.ResolverActivity` 选择器，返回后回到 XDowloader。
+- **列表内直接删除已下载文件**：
+  - 后端 `TaskManager::remove_task(id, delete_file)` 改为 `Result<bool, String>`：删除成品失败（非 NotFound，如被占用/无权限）返回 Err 且保留任务记录；
+    实际删除 `file_path` + `.part`，成功才 `remove_task_internal` 并 emit `task.removed`。`download.remove` 返回 `{ok, deleted_file}`。
+  - WebUI：done 任务卡片新增危险按钮「删除已下载的文件」（垃圾桶），确认弹窗（不可恢复）后调 `download.remove {id, delete_file:true}`；
+    原「仅移除记录（保留文件）」保留（图标改为 x）。暂停/失败任务的取消按钮不变（仍删临时文件）。
+  - 验证：本地 `xd serve` + Range 服务器端到端（24MB 任务完成 → `download.remove delete_file=true` → 文件消失、任务数 0）；
+    Playwright（无截屏）校验界面按钮/弹窗/调用参数（open 传路径、remove `delete_file:true`、卡片移除），无 JS 报错、无横向溢出。
+- 版本：本地构建 0.1.10-dev6（110006）已装 Y700（无线 adb `100.115.103.14:5354`）；cargo 32 项 + ui-smoke 35 项通过。

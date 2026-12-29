@@ -186,6 +186,39 @@ public class MainActivity extends Activity implements CoreClient.Listener {
         if (core != null) core.setDownloadDir(downloadDir);
     }
 
+    /** 用系统「其他应用」打开已下载文件：只包装 content:// URI + MIME，交给系统挑选打开方式，不自己做解析。 */
+    public void openDownloadedFile(String path) {
+        runOnUiThread(() -> {
+            try {
+                if (path == null || path.trim().isEmpty()) {
+                    Toast.makeText(this, "没有文件路径", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                File f = new File(path.trim());
+                if (!f.isFile()) {
+                    Toast.makeText(this, "文件不存在（可能已被删除或移动）", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                Uri uri = DownloadFileProvider.uriFor(f);
+                String mime = getContentResolver().getType(uri);
+                if (mime == null || mime.isEmpty()) mime = "*/*";
+                Intent view = new Intent(Intent.ACTION_VIEW);
+                view.setDataAndType(uri, mime);
+                view.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                // ClipData 带上 URI，确保权限随 chooser 传递给最终接收应用（较老 Android 版本更稳）
+                view.setClipData(android.content.ClipData.newRawUri("", uri));
+                Intent chooser = Intent.createChooser(view, "用其他应用打开");
+                chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(chooser);
+            } catch (android.content.ActivityNotFoundException e) {
+                Toast.makeText(this, "没有可用于打开此文件的应用", Toast.LENGTH_LONG).show();
+            } catch (Throwable t) {
+                Log.w("XD", "openDownloadedFile failed", t);
+                Toast.makeText(this, "打开失败：" + t.getMessage(), Toast.LENGTH_LONG).show();
+            }
+        });
+    }
+
     public void openStorageSettings() {
         runOnUiThread(() -> {
             try {
