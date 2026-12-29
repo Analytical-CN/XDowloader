@@ -52,5 +52,10 @@ xd_gh_git_push() {
     tok="$(xd_gh_token)"
     [ -n "$tok" ] || { echo "缺少 GitHub 发布令牌" >&2; return 20; }
     auth="$(printf 'x-access-token:%s' "$tok" | base64 -w0)"
-    timeout 120 git -C "$FW_ROOT" -c http.extraHeader="Authorization: Basic $auth" push "https://github.com/$repo.git" "$refspec" "$@"
+    # HTTP/1.1 + 低速超时：github.com 偶发 TLS 卡死时 20s 内快速失败，交给框架幂等重试（不长时间挂起）
+    timeout 90 git -C "$FW_ROOT" \
+        -c http.version=HTTP/1.1 \
+        -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=20 \
+        -c http.extraHeader="Authorization: Basic $auth" \
+        push "https://github.com/$repo.git" "$refspec" "$@"
 }
