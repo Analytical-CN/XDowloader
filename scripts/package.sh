@@ -45,9 +45,10 @@ sums_rel = os.environ["XD_SHA256SUMS"]
 sums_path = write_sums(sums_rel, [(arts[apk], Path(apk).name)])
 arts[sums_rel] = sha(sums_path)
 
-# 发布校验和：只列正式候选，文件名用发布目录内的稳定下载名
+# 发布校验和：只列正式候选，文件名用正式版本身份（XDowloader-<release>.apk）
 rel_sums_rel = os.environ["XD_RELEASE_SHA256SUMS"]
-apk_name = f"{os.environ.get('XD_GH_ASSET_APK_PREFIX', 'XDowloader-')}{version}.apk"
+cand = json.loads((root / candidate).read_text(encoding="utf-8"))
+apk_name = f"{os.environ.get('XD_GH_ASSET_APK_PREFIX', 'XDowloader-')}{cand.get('version', version)}.apk"
 rel_sums_path = write_sums(rel_sums_rel, [(arts[rel_apk], apk_name)])
 arts[rel_sums_rel] = sha(rel_sums_path)
 
