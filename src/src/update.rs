@@ -413,7 +413,14 @@ fn release_page_url(index: &UpdateIndex, tag: &str) -> String {
 
 /// 经镜像候选并发抓取 `update.json`：第一个通过校验的响应即胜出。
 fn fetch_index_via_mirrors(env: &dyn Env, index: &UpdateIndex) -> Result<(ReleaseIndex, String, String), String> {
-    let cands = build_candidates(index, env, &index.index_url);
+    // 追加时间戳参数绕开镜像缓存：发版后镜像可能缓存旧 update.json 数分钟，导致刚发布的新版本检测不到
+    let busted = format!(
+        "{}{}t={}",
+        index.index_url,
+        if index.index_url.contains('?') { '&' } else { '?' },
+        crate::util::now_secs()
+    );
+    let cands = build_candidates(index, env, &busted);
     if cands.is_empty() {
         return Err("没有可用的索引地址".into());
     }
