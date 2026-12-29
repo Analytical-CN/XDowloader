@@ -161,7 +161,17 @@ pub fn cmp_version(a: &Version, b: &Version) -> Ordering {
 /// 文本版本比较：解析失败时退化为不等即「有更新」（只用于 current 异常兜底）。
 pub fn is_newer(latest: &str, current: &str) -> bool {
     match (parse_version(latest), parse_version(current)) {
-        (Some(l), Some(c)) => cmp_version(&l, &c) == Ordering::Greater,
+        (Some(l), Some(c)) => {
+            // 同一基线的正式版不视为 dev 构建的更新：dev 的 versionCode 高于同基线正式版，
+            // 系统安装会因降级失败（等下一个基线正式版发布后再提示）。
+            if c.dev.is_some()
+                && l.dev.is_none()
+                && (l.major, l.minor, l.patch) == (c.major, c.minor, c.patch)
+            {
+                return false;
+            }
+            cmp_version(&l, &c) == Ordering::Greater
+        }
         _ => latest.trim() != current.trim(),
     }
 }
@@ -638,7 +648,8 @@ mod tests {
         // dev < 正式版（同基线）；dev 序号递增
         assert!(is_newer("0.1.11", "0.1.10"));
         assert!(is_newer("0.1.11", "0.1.10-dev9"));
-        assert!(is_newer("0.1.11", "0.1.11-dev1"));
+        assert!(!is_newer("0.1.11", "0.1.11-dev1")); // 同基线正式版不提示 dev 构建升级（versionCode 更低）
+        assert!(is_newer("0.1.12", "0.1.11-dev1"));
         assert!(is_newer("0.1.11-dev2", "0.1.11-dev1"));
         assert!(!is_newer("0.1.11", "0.1.11"));
         assert!(!is_newer("0.1.10", "0.1.11"));
