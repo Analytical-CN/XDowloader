@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::github::{Candidate, GhEntry, ProbeRow};
+use crate::github::{Candidate, ProbeRow};
 use crate::net::Request;
 use crate::pan::Env;
 
@@ -259,25 +259,142 @@ pub struct UpdateCheck {
     pub checked_in_ms: u64,
 }
 
-fn pick_download(env: &dyn Env, index: &UpdateIndex, direct_url: &str, apk: &str, size: u64) -> Result<DownloadPick, String> {
-    let entry = GhEntry {
-        name: apk.to_string(),
-        size,
-        url: direct_url.to_string(),
-        candidates: build_candidates(index, env, direct_url),
-    };
+/// 镜像候选探测：GET Range 0-3，必须返回 200/206、内容以 ZIP 魔数 `PK` 开头、总大小与索引一致。
+/// 这样可过滤返回 HTML 错误页的失效镜像（它们会 200 且响应很快，仅按延迟测速会误选）。
+fn probe_apk_candidate(http: &crate::net::Http, url: &str, expect_size: u64, timeout_ms: u64) -> Result<u64, String> {
+    let resp = http
+        .send(
+            Request::get(url)
+                .header("Range", "bytes=0-3")
+                .ua("XDowloader")
+                .retries(0)
+                .timeout_ms(timeout_ms),
+        )
+        .map_err(|e| e.to_string())?;
+    if resp.status != 200 && resp.status != 206 {
+        return Err(format!("HTTP {}", resp.status));
+    }
+    if resp.body.len() < 4 || &resp.body[..2] != b"PK" {
+        return Err(format!("返回内容不是 APK（{} 字节，可能是镜像错误页）", resp.body.len()));
+    }
+    let mut total = 0u64;
+    if let Some(cr) = resp.header("content-range") {
+        if let Some((_, tot)) = cr.rsplit_once('/') {
+            total = tot.trim().parse::<u64>().unwrap_or(0);
+        }
+    }
+    if total == 0 {
+        if let Some(cl) = resp.header("content-length") {
+            total = cl.trim().parse::<u64>().unwrap_or(0);
+        }
+        if total == 0 && resp.status == 200 {
+            total = resp.body.len() as u64;
+        }
+    }
+    if expect_size > 0 && total > 0 && total != expect_size {
+        return Err(format!("大小不符（{} != {}）", total, expect_size));
+    }
+    Ok(if total > 0 { total } else { expect_size })
+}
+
+/// 镜像源下载器：并发探测 APK 镜像候选（校验内容与大小），取最快可用者。
+fn pick_download(env: &dyn Env, index: &UpdateIndex, direct_url: &str, _apk: &str, size: u64) -> Result<DownloadPick, String> {
+    let cands = build_candidates(index, env, direct_url);
+    if cands.is_empty() {
+        return Err("没有可用的镜像候选".into());
+    }
     let timeout = env
         .setting("github_probe_timeout_ms")
         .and_then(|v| v.as_u64())
         .unwrap_or(6000)
         .clamp(1500, 30000);
-    let pick = crate::github::pick(env, &entry, timeout)?;
+    let (tx, rx) = mpsc::channel::<(String, String, Result<u64, String>, u64)>();
+    for c in &cands {
+        let tx = tx.clone();
+        let http = env.http().clone();
+        let url = c.url.clone();
+        let label = c.label.clone();
+        let _ = thread::Builder::new().name(format!("xd-upd-{}", label)).spawn(move || {
+            let t0 = Instant::now();
+            let r = probe_apk_candidate(&http, &url, size, timeout);
+            let _ = tx.send((label, url, r, t0.elapsed().as_millis() as u64));
+        });
+    }
+    drop(tx);
+    let hard_deadline = Instant::now() + Duration::from_millis(timeout + 800);
+    let total = cands.len();
+    let mut got = 0usize;
+    let mut rows: Vec<ProbeRow> = Vec::new();
+    let mut first_ok: Option<Instant> = None;
+    while got < total {
+        let now = Instant::now();
+        if now >= hard_deadline {
+            break;
+        }
+        let mut deadline = hard_deadline;
+        if let Some(t) = first_ok {
+            let grace = t + Duration::from_millis(250);
+            if grace < deadline {
+                deadline = grace;
+            }
+        }
+        if now >= deadline {
+            break;
+        }
+        match rx.recv_timeout(deadline - now) {
+            Ok((label, url, r, ms)) => {
+                got += 1;
+                match r {
+                    Ok(sz) => {
+                        rows.push(ProbeRow { label, url, ok: true, latency_ms: ms, size: sz, message: "可用".into() });
+                        if first_ok.is_none() {
+                            first_ok = Some(Instant::now());
+                        }
+                    }
+                    Err(e) => rows.push(ProbeRow { label, url, ok: false, latency_ms: ms, size: 0, message: e }),
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => break,
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    let best = rows.iter().filter(|r| r.ok).min_by_key(|r| r.latency_ms).cloned();
+    let best = match best {
+        Some(b) => b,
+        None => {
+            let detail = rows
+                .iter()
+                .filter(|r| !r.ok)
+                .take(4)
+                .map(|r| format!("{}：{}", r.label, r.message))
+                .collect::<Vec<_>>()
+                .join("；");
+            return Err(format!("所有镜像均不可用（{}）", if detail.is_empty() { "探测超时".into() } else { detail }));
+        }
+    };
     Ok(DownloadPick {
-        url: pick.url,
-        label: pick.label,
+        url: best.url.clone(),
+        label: best.label.clone(),
         direct_url: direct_url.to_string(),
-        probes: pick.probes,
+        probes: rows,
     })
+}
+
+/// 计算文件 SHA-256（十六进制小写）；用于更新包下载完成后的完整性校验。
+pub fn sha256_file(path: &std::path::Path) -> Result<String, String> {
+    use std::io::Read;
+    let mut f = std::fs::File::open(path).map_err(|e| format!("无法读取文件 {}: {}", path.display(), e))?;
+    let mut ctx = ring::digest::Context::new(&ring::digest::SHA256);
+    let mut buf = [0u8; 65536];
+    loop {
+        let n = f.read(&mut buf).map_err(|e| format!("读取文件失败: {}", e))?;
+        if n == 0 {
+            break;
+        }
+        ctx.update(&buf[..n]);
+    }
+    let d = ctx.finish();
+    Ok(d.as_ref().iter().map(|b| format!("{:02x}", b)).collect())
 }
 
 fn direct_asset_url(index: &UpdateIndex, tag: &str, apk: &str) -> String {

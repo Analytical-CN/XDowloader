@@ -236,6 +236,13 @@ pub fn dispatch(core: &Arc<Core>, method: &str, params: &Value) -> Result<Value,
             );
             Ok(serde_json::to_value(r).unwrap_or(Value::Null))
         }
+        "update.verify" => {
+            let path = need_str(p, "path")?;
+            let expect = p.get("sha256").and_then(|v| v.as_str()).unwrap_or("").trim().to_ascii_lowercase();
+            let actual = crate::update::sha256_file(std::path::Path::new(&path)).map_err(|e| ApiError::new("io", e))?;
+            let ok = expect.is_empty() || actual == expect;
+            Ok(json!({"ok": ok, "actual": actual, "expected": expect, "verified": !expect.is_empty()}))
+        }
         "update.download" => {
             let r = crate::update::check(&**core).map_err(|e| ApiError::new("update", e))?;
             if !r.has_update {

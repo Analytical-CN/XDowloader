@@ -32,7 +32,8 @@ const resources = {
   const html = fs.readFileSync(path.join(WEB, 'index.html'), 'utf8');
   const saveCalls = [];
   const openFileCalls = [];
-  const updateCalls = { check: 0, download: 0 };
+  const updateCalls = { check: 0, download: 0, verify: 0 };
+  let verifyOk = true;
   const updateResult = {
     current: '0.1.8-smoke', latest: '0.1.9', has_update: true, tag: 'v0.1.9', version_code: 109999,
     release_url: 'https://github.com/Analytical-CN/XDowloader/releases/tag/v0.1.9',
@@ -81,10 +82,15 @@ const resources = {
           } else if (method === 'update.check') {
             updateCalls.check++;
             result = JSON.parse(JSON.stringify(updateResult));
+          } else if (method === 'update.verify') {
+            updateCalls.verify++;
+            result = verifyOk
+              ? { ok: true, actual: 'a'.repeat(64), expected: 'a'.repeat(64), verified: true }
+              : { ok: false, actual: 'b'.repeat(64), expected: 'a'.repeat(64), verified: true };
           } else if (method === 'update.download') {
             updateCalls.download++;
             result = {
-              task: { id: 'upd1', name: updateResult.apk, state: 'queued', total: updateResult.size, downloaded: 0,
+              task: { id: 'upd' + updateCalls.download, name: updateResult.apk, state: 'queued', total: updateResult.size, downloaded: 0,
                 connections: 8, created_at: Date.now() },
               current: updateResult.current, latest: updateResult.latest, tag: updateResult.tag,
               apk: updateResult.apk, size: updateResult.size, sha256: updateResult.sha256,
@@ -249,16 +255,37 @@ const resources = {
   click($$('#modalFoot .btn')[0]);
   check(!modalOpen(), '点击「知道了」关闭下载指引');
 
-  // 下载完成后弹出安装引导（不弹支持开发者弹窗）→「立即安装」调原生 openFile
+  // 下载完成后先 SHA-256 校验 → 弹出安装引导（不弹支持开发者弹窗）→「立即安装」调原生 openFile
   pushTask(Object.assign({}, baseTask, { id: 'upd1', name: 'XDowloader-0.1.9.apk', state: 'running', total: 1799631, downloaded: 100 }));
   pushTask(Object.assign({}, baseTask, { id: 'upd1', name: 'XDowloader-0.1.9.apk', state: 'done', total: 1799631, downloaded: 1799631,
     file_path: '/sdcard/Download/XDowloader/XDowloader-0.1.9.apk' }));
-  check(modalOpen() && $('#modalTitle').textContent === '更新已下载', '更新包下载完成后弹出安装引导（不弹支持弹窗）');
+  await sleep(80);
+  check(updateCalls.verify === 1, '更新包下载完成后调用 update.verify 按发布索引 SHA-256 校验');
+  check(modalOpen() && $('#modalTitle').textContent === '更新已下载', '校验通过后弹出安装引导（不弹支持弹窗）');
+  check($('#modalBody').textContent.indexOf('SHA-256 校验') >= 0, '安装引导注明已通过 SHA-256 校验');
   const rbtns = $$('#modalFoot .btn');
   check(rbtns.length === 2 && rbtns[0].textContent === '稍后' && rbtns[1].textContent === '立即安装', '安装引导按钮为「稍后」「立即安装」');
   click(rbtns[1]);
   await sleep(40);
   check(openFileCalls.length === 1 && openFileCalls[0] === '/sdcard/Download/XDowloader/XDowloader-0.1.9.apk', '点击「立即安装」调用 XD.openFile 打开安装包');
+
+  // 校验失败：阻止安装，只提供「关闭」
+  verifyOk = false;
+  click($('#btnCheckUpdate'));
+  await sleep(60);
+  check(!$('#updateBanner').classList.contains('hidden'), '校验失败场景：重新检查后横幅再次出现');
+  click($('#btnUpdateNow'));
+  await sleep(80);
+  click($$('#modalFoot .btn')[0]);
+  pushTask(Object.assign({}, baseTask, { id: 'upd2', name: 'XDowloader-0.1.9.apk', state: 'running', total: 1799631, downloaded: 100 }));
+  pushTask(Object.assign({}, baseTask, { id: 'upd2', name: 'XDowloader-0.1.9.apk', state: 'done', total: 1799631, downloaded: 1799631,
+    file_path: '/sdcard/Download/XDowloader/XDowloader-0.1.9.apk' }));
+  await sleep(80);
+  check(modalOpen() && $('#modalTitle').textContent === '安装包校验失败', 'SHA-256 不一致时弹出「安装包校验失败」');
+  const fbtns = $$('#modalFoot .btn');
+  check(fbtns.length === 1 && fbtns[0].textContent === '关闭', '校验失败弹窗不提供安装按钮');
+  click(fbtns[0]);
+  check(openFileCalls.length === 1, '校验失败时不调用 XD.openFile（阻止安装异常包）');
 
   console.log('UI smoke: ' + passed + ' checks passed');
   window.close();

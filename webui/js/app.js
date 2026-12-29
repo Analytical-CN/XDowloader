@@ -198,6 +198,7 @@
     updateDismissed: '',    // 本次打开内点过「稍后」的版本（仅内存，下次打开重新检查提示）
     updateApk: '',          // 正在下载的更新包文件名（用于完成后的安装引导）
     updateLatest: '',       // 正在下载的更新版本号
+    updateSha: '',          // 更新包 SHA-256（下载完成后校验）
     context: null   // 新建页解析上下文
   };
   var taskEls = new Map();
@@ -344,7 +345,7 @@
   function onDownloadSuccess(task) {
     // 更新包下载完成：弹出安装引导，不弹支持提示
     if (task && task.file_path && state.updateApk && task.name === state.updateApk) {
-      showUpdateReady(task);
+      verifyUpdatePackage(task);
       return;
     }
     maybeShowSupportPrompt(task);
@@ -427,6 +428,7 @@
       if (r && r.task) upsertTask(r.task);
       state.updateApk = (r && r.apk) || '';
       state.updateLatest = (r && r.latest) || '';
+      state.updateSha = (r && r.sha256) || '';
       state.updateDismissed = (r && r.latest) || '';
       state.updateInfo = null;
       renderUpdateBanner();
@@ -442,9 +444,34 @@
     });
   }
 
-  function showUpdateReady(task) {
+  // 更新包下载完成后：先按发布索引里的 SHA-256 校验，通过才提供「立即安装」
+  function verifyUpdatePackage(task) {
+    var sha = state.updateSha || '';
+    if (!hasNative || !sha) { showUpdateReady(task, false); return; }
+    toast('正在校验安装包…');
+    call('update.verify', { path: task.file_path, sha256: sha }, { timeout: 30000 }).then(function (r) {
+      if (r && r.ok) showUpdateReady(task, r.verified !== false);
+      else showUpdateFailed(r);
+    }).catch(function (e) {
+      showUpdateFailed({ actual: '', expected: sha, error: errMsg(e) });
+    });
+  }
+
+  function showUpdateFailed(r) {
+    var detail = '';
+    if (r && r.actual) detail = '<p class="support-modal-tip">实际 SHA-256：<code>' + esc(String(r.actual).slice(0, 16)) + '…</code><br>期望 SHA-256：<code>' + esc(String(r.expected || '').slice(0, 16)) + '…</code></p>';
+    else if (r && r.error) detail = '<p class="support-modal-tip">' + esc(r.error) + '</p>';
+    showModal('安装包校验失败', '<div class="support-modal"><p class="support-modal-lead">下载的安装包与发布索引不一致</p><p class="support-modal-tip">可能镜像返回了异常内容，已阻止安装。请在任务列表删除该任务后重新检查更新。</p>' + detail + '</div>', [
+      { label: '关闭', cls: 'primary', action: function () { closeModal(); } }
+    ]);
+  }
+
+  function showUpdateReady(task, verified) {
     var ver = state.updateLatest ? ('v' + state.updateLatest) : '新版本';
-    showModal('更新已下载', '<div class="support-modal"><p class="support-modal-lead">' + esc(ver) + ' 安装包下载完成</p><p class="support-modal-tip">点击「立即安装」将打开系统安装界面，请按提示完成安装。</p></div>', [
+    var tip = verified === false
+      ? '点击「立即安装」将打开系统安装界面，请按提示完成安装。'
+      : '已通过 SHA-256 校验。点击「立即安装」将打开系统安装界面，请按提示完成安装。';
+    showModal('更新已下载', '<div class="support-modal"><p class="support-modal-lead">' + esc(ver) + ' 安装包下载完成</p><p class="support-modal-tip">' + esc(tip) + '</p></div>', [
       { label: '稍后', cls: 'ghost', action: function () { closeModal(); } },
       { label: '立即安装', cls: 'primary', action: function () {
         closeModal();

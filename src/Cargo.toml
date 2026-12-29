@@ -17,6 +17,8 @@ path = "src/main.rs"
 [dependencies]
 # TLS：纯 Rust（rustls + ring），不依赖系统 OpenSSL，Android / Linux / Windows 行为一致
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+# 应用内更新校验：下载完成后用 SHA-256 校验安装包（复用 rustls 依赖的 ring，不新增外部依赖树）
+ring = "0.17"
 webpki-roots = "1"
 # 数据与配置
 serde = { version = "1", features = ["derive"] }
