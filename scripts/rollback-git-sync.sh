@@ -4,19 +4,19 @@
 # @writes: none
 # @side-effect: no
 # @idempotent: yes
-# 回滚 git-sync：把发布远端分支恢复到同步前（此前无分支则删除）。
+# 回滚 git-sync：把 GitHub 分支恢复到同步前（此前无分支则删除远端 ref）。
 source "${FRAMEWORK_BOOTSTRAP:?runner 未注入}"
 # shellcheck disable=SC1091
 source "$FRAMEWORK_PROJECT/lib/common.sh"
 STATE="$FW_FRAMEWORK_DIR/.git-sync-prev.json"
-REMOTE="$FW_ROOT/$XD_RELEASE_REMOTE"
-if [ -f "$STATE" ] && [ -d "$REMOTE" ]; then
+if [ -f "$STATE" ]; then
   BRANCH="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["branch"])' "$STATE")"
   PREV="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1])).get("prev") or "")' "$STATE")"
+  REPO="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["repo"])' "$STATE")"
   if [ -n "$PREV" ]; then
-    git -C "$FW_ROOT" push -f "$REMOTE" "$PREV:refs/heads/$BRANCH" >&2 || true
+    xd_gh_git_push "$REPO" "$PREV:refs/heads/$BRANCH" -f >&2 || log "回滚 git-sync：恢复远端旧头失败（忽略）"
   else
-    git -C "$REMOTE" update-ref -d "refs/heads/$BRANCH" >&2 || true
+    xd_gh ref-delete --repo "$REPO" --branch "$BRANCH" >&2 || log "回滚 git-sync：删除远端分支失败（忽略）"
   fi
 fi
 emit '{"rolled":"git-sync"}'

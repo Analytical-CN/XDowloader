@@ -4,9 +4,10 @@
 # @writes: none
 # @side-effect: no
 # @idempotent: yes
-# 回滚 assets-upload：清理已上传到草稿的资产。
+# 回滚 assets-upload：删除草稿里本次上传的同名资产（Release 本身由 rollback-release-upsert 处理）。
 source "${FRAMEWORK_BOOTSTRAP:?runner 未注入}"
 # shellcheck disable=SC1091
 source "$FRAMEWORK_PROJECT/lib/common.sh"
-rm -rf "$FW_ROOT/$XD_RELEASE_PUBLISH_DIR/drafts/$FRAMEWORK_VERSION/assets" >&2 || true
-emit '{"rolled":"assets-upload"}'
+OUT="$(xd_gh assets-delete --root "$FW_ROOT" --repo "$XD_GH_REPO" --version "$FRAMEWORK_VERSION" 2>/dev/null)" || true
+[ -n "$OUT" ] || OUT='{"rolled":"assets-upload"}'
+emit "$OUT"

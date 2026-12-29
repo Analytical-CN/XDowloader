@@ -28,3 +28,29 @@ PY
 
 # 当前时间（ISO8601 本地）
 fw_now() { date '+%Y-%m-%dT%H:%M:%S%z'; }
+
+# —— GitHub 发布辅助（token 只从文件/环境读取，不打印、不写进受版本控制文件） ——
+
+# 读取发布令牌（XD_GH_TOKEN 环境变量优先，其次 XD_GH_TOKEN_FILE）
+xd_gh_token() {
+    local t="${XD_GH_TOKEN:-}"
+    if [ -z "$t" ] && [ -f "${XD_GH_TOKEN_FILE:-}" ]; then
+        t="$(tr -d '\r\n' < "$XD_GH_TOKEN_FILE")"
+    fi
+    printf '%s' "$t"
+}
+
+# 调用 tools/gh_release.py（令牌经环境变量 XD_GH_TOKEN_RAW 传入，不进命令行参数）
+xd_gh() {
+    XD_GH_TOKEN_RAW="$(xd_gh_token)" PYTHONDONTWRITEBYTECODE=1 python3 "$FW_ROOT/tools/gh_release.py" "$@"
+}
+
+# 带令牌头的 git push 到 GitHub（HTTPS Basic: x-access-token:<token>，不写进 git config/URL）
+xd_gh_git_push() {
+    local repo="$1" refspec="$2"; shift 2
+    local tok auth
+    tok="$(xd_gh_token)"
+    [ -n "$tok" ] || { echo "缺少 GitHub 发布令牌" >&2; return 20; }
+    auth="$(printf 'x-access-token:%s' "$tok" | base64 -w0)"
+    timeout 120 git -C "$FW_ROOT" -c http.extraHeader="Authorization: Basic $auth" push "https://github.com/$repo.git" "$refspec" "$@"
+}

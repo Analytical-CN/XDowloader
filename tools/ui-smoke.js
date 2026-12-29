@@ -31,6 +31,23 @@ const resources = {
 (async function main() {
   const html = fs.readFileSync(path.join(WEB, 'index.html'), 'utf8');
   const saveCalls = [];
+  const openFileCalls = [];
+  const updateCalls = { check: 0, download: 0 };
+  const updateResult = {
+    current: '0.1.8-smoke', latest: '0.1.9', has_update: true, tag: 'v0.1.9', version_code: 109999,
+    release_url: 'https://github.com/Analytical-CN/XDowloader/releases/tag/v0.1.9',
+    apk: 'XDowloader-0.1.9.apk', size: 1799631, sha256: 'a'.repeat(64), notes: '修复若干问题',
+    released_at: '2026-12-29T02:00:00+0800', repo: 'Analytical-CN/XDowloader',
+    index_source: 'gh-proxy.org',
+    index_url: 'https://gh-proxy.org/https://github.com/Analytical-CN/XDowloader/releases/latest/download/update.json',
+    download: {
+      label: 'gh-proxy.org',
+      url: 'https://gh-proxy.org/https://github.com/Analytical-CN/XDowloader/releases/download/v0.1.9/XDowloader-0.1.9.apk',
+      direct_url: 'https://github.com/Analytical-CN/XDowloader/releases/download/v0.1.9/XDowloader-0.1.9.apk',
+      probes: []
+    },
+    download_error: null, checked_in_ms: 120
+  };
   const win = new JSDOM(html, {
     url: 'https://xd.local/index.html',
     runScripts: 'dangerously',
@@ -61,6 +78,20 @@ const resources = {
             result = { names: {} };
           } else if (method === 'settings.set') {
             result = Object.assign({}, settings, (JSON.parse(paramsJson || '{}').patch || {}));
+          } else if (method === 'update.check') {
+            updateCalls.check++;
+            result = JSON.parse(JSON.stringify(updateResult));
+          } else if (method === 'update.download') {
+            updateCalls.download++;
+            result = {
+              task: { id: 'upd1', name: updateResult.apk, state: 'queued', total: updateResult.size, downloaded: 0,
+                connections: 8, created_at: Date.now() },
+              current: updateResult.current, latest: updateResult.latest, tag: updateResult.tag,
+              apk: updateResult.apk, size: updateResult.size, sha256: updateResult.sha256,
+              mirror: { label: updateResult.download.label, url: updateResult.download.url,
+                direct_url: updateResult.download.direct_url },
+              release_url: updateResult.release_url
+            };
           }
           setTimeout(function () {
             window.__xdOnLine(JSON.stringify({ id, ok: true, result }));
@@ -71,7 +102,8 @@ const resources = {
             downloadDir: '/data/xd', coreRunning: true, coreBinary: '/data/xd/libxd-core.so' });
         },
         openStorageSettings() {},
-        saveSupportQr() { saveCalls.push(1); }
+        saveSupportQr() { saveCalls.push(1); },
+        openFile(path) { openFileCalls.push(path); }
       };
     }
   });
@@ -175,6 +207,58 @@ const resources = {
   check(!modalOpen() && $('#page-support').classList.contains('active'), '点击弹窗收款码进入支持开发者页面');
   // 返回键（原生 onBackPressed 调用 __xdBack）
   check(window.__xdBack() === true && $('#page-settings').classList.contains('active'), '__xdBack 从支持页返回设置页');
+
+  // ---------- 应用更新（打开时自动检查 + 横幅 + 立即更新/稍后 + 安装引导） ----------
+  const waitFor = async (fn, ms) => {
+    const t0 = Date.now();
+    while (Date.now() - t0 < ms) { if (fn()) return true; await sleep(30); }
+    return fn();
+  };
+  // 前面步骤耗时可能已超过 boot 的 500ms 自动检查；横幅应已出现
+  check(await waitFor(() => !$('#updateBanner').classList.contains('hidden'), 2500), '打开应用后自动检查更新并显示更新横幅');
+  check(updateCalls.check >= 1, 'boot 后自动调用 update.check（内置 GitHub 索引 + 镜像源）');
+  check($('#updateTitle').textContent === '发现新版本 v0.1.9', '横幅标题显示新版本号');
+  check($('#updateDesc').textContent.indexOf('当前 v0.1.8-smoke') >= 0 && $('#updateDesc').textContent.indexOf('镜像 gh-proxy.org') >= 0,
+    '横幅说明展示当前版本与所选镜像');
+  check($$('#updateBanner .banner-actions .btn').map((b) => b.textContent).join('/') === '立即更新/稍后', '横幅按钮为「立即更新」「稍后」');
+
+  // 设置页：版本更新状态 + 手动检查
+  click($('.nav-item[data-tab="settings"]'));
+  check(!$('#updateBanner').classList.contains('hidden'), '切换页签后更新横幅仍显示（页面顶部全局横幅）');
+  check($('#updateStatus').textContent.indexOf('发现新版本 v0.1.9') >= 0 && $('#updateStatus').textContent.indexOf('gh-proxy.org') >= 0,
+    '设置页显示发现新版本与镜像来源');
+  const beforeCheck = updateCalls.check;
+  click($('#btnCheckUpdate'));
+  await sleep(60);
+  check(updateCalls.check === beforeCheck + 1, '手动点击「检查更新」再次调用 update.check');
+
+  // 稍后：本次打开内隐藏；手动重新检查后可再次出现
+  click($('#btnUpdateLater'));
+  check($('#updateBanner').classList.contains('hidden'), '点击「稍后」隐藏更新横幅');
+  click($('#btnCheckUpdate'));
+  await sleep(60);
+  check(!$('#updateBanner').classList.contains('hidden'), '手动重新检查后更新横幅再次出现');
+
+  // 立即更新：调用 update.download（选镜像建任务）→ 跳任务页 → 指引弹窗
+  click($('#btnUpdateNow'));
+  await sleep(80);
+  check(updateCalls.download === 1, '点击「立即更新」调用 update.download');
+  check($('#page-tasks').classList.contains('active'), '开始更新后跳到任务页');
+  check(modalOpen() && $('#modalTitle').textContent === '正在下载新版本' && $('#modalBody').textContent.indexOf('gh-proxy.org') >= 0,
+    '弹出下载指引（说明所用镜像与下载后安装）');
+  click($$('#modalFoot .btn')[0]);
+  check(!modalOpen(), '点击「知道了」关闭下载指引');
+
+  // 下载完成后弹出安装引导（不弹支持开发者弹窗）→「立即安装」调原生 openFile
+  pushTask(Object.assign({}, baseTask, { id: 'upd1', name: 'XDowloader-0.1.9.apk', state: 'running', total: 1799631, downloaded: 100 }));
+  pushTask(Object.assign({}, baseTask, { id: 'upd1', name: 'XDowloader-0.1.9.apk', state: 'done', total: 1799631, downloaded: 1799631,
+    file_path: '/sdcard/Download/XDowloader/XDowloader-0.1.9.apk' }));
+  check(modalOpen() && $('#modalTitle').textContent === '更新已下载', '更新包下载完成后弹出安装引导（不弹支持弹窗）');
+  const rbtns = $$('#modalFoot .btn');
+  check(rbtns.length === 2 && rbtns[0].textContent === '稍后' && rbtns[1].textContent === '立即安装', '安装引导按钮为「稍后」「立即安装」');
+  click(rbtns[1]);
+  await sleep(40);
+  check(openFileCalls.length === 1 && openFileCalls[0] === '/sdcard/Download/XDowloader/XDowloader-0.1.9.apk', '点击「立即安装」调用 XD.openFile 打开安装包');
 
   console.log('UI smoke: ' + passed + ' checks passed');
   window.close();

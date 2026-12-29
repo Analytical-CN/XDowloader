@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "app": "XDowloader",
+  "owner": "Analytical-CN",
+  "repo": "XDowloader",
+  "branch": "master",
+  "api_latest": "https://api.github.com/repos/Analytical-CN/XDowloader/releases/latest",
+  "releases_latest": "https://github.com/Analytical-CN/XDowloader/releases/latest",
+  "index_asset": "update.json",
+  "index_url": "https://github.com/Analytical-CN/XDowloader/releases/latest/download/update.json",
+  "apk_prefix": "XDowloader-",
+  "apk_suffix": ".apk",
+  "tag_prefix": "v",
+  "mirrors": [
+    "https://gh-proxy.com/{url}",
+    "https://gh-proxy.org/{url}",
+    "https://ghfast.top/{url}",
+    "https://ghproxy.net/{url}",
+    "https://gh-proxy.gdpicp.top/{url}",
+    "https://ghproxy.stevenzxs.cn/{url}",
+    "https://gh.sixyin.com/{url}",
+    "https://gh.dpik.top/{url}",
+    "https://gh.blfrp.cn/{url}",
+    "https://mirror.houlang.cloud/{url}",
+    "https://cors.isteed.cc/{url}",
+    "{url}"
+  ]
+}

@@ -77,7 +77,8 @@ if cand.get("sha256") != arts.get(rel_apk_rel):
     bad("正式版候选记录哈希与验证记录不一致")
 rel_apk = root / rel_apk_rel
 sums_p = root / rel_sums_rel
-want_line = f"{arts.get(rel_apk_rel)}  {os.environ['XD_RELEASE_ASSET_APK']}"
+apk_name = f"{os.environ.get('XD_GH_ASSET_APK_PREFIX', 'XDowloader-')}{version}.apk"
+want_line = f"{arts.get(rel_apk_rel)}  {apk_name}"
 try:
     lines = [x.strip() for x in sums_p.read_text(encoding="utf-8").splitlines() if x.strip()]
 except Exception as e:

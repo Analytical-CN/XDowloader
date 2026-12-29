@@ -396,6 +396,35 @@ input[type="range"] {
 .banner-info { background: var(--surface); }
 .banner-info .ic { color: var(--accent); }
 
+/* 应用更新横幅（打开 APK 后自动检查到新版本时显示） */
+.banner-update {
+  background: var(--accent-soft);
+  border-color: transparent;
+  align-items: center;
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+.banner-update .ic { color: var(--accent); width: 22px; height: 22px; margin-top: 0; flex: none; }
+.banner-update .banner-main { flex: 1 1 150px; min-width: 0; }
+.banner-update strong { color: var(--text); }
+.banner-update span { color: var(--text-2); }
+.banner-update .banner-actions { display: flex; gap: 6px; flex: none; margin-left: auto; }
+
+/* 设置页「版本更新」行 */
+.update-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.update-row-text { min-width: 0; }
+.update-row-text strong { display: block; font-size: 13.5px; }
+.update-row-text .hint { margin-top: 2px; }
+.update-row .btn { flex: none; }
+
 /* ============================ 统计与工具栏 ============================ */
 
 .stat-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 14px; }

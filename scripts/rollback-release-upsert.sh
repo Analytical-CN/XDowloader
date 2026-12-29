@@ -4,9 +4,10 @@
 # @writes: none
 # @side-effect: no
 # @idempotent: yes
-# 回滚 release-upsert：删除发布草稿目录，不留半成品。
+# 回滚 release-upsert：删除本次新建的 GitHub 草稿 Release（复用已有草稿则保留）。
 source "${FRAMEWORK_BOOTSTRAP:?runner 未注入}"
 # shellcheck disable=SC1091
 source "$FRAMEWORK_PROJECT/lib/common.sh"
-rm -rf "$FW_ROOT/$XD_RELEASE_PUBLISH_DIR/drafts/$FRAMEWORK_VERSION" >&2 || true
-emit '{"rolled":"release-upsert"}'
+OUT="$(xd_gh draft-delete --root "$FW_ROOT" --repo "$XD_GH_REPO" 2>/dev/null)" || true
+[ -n "$OUT" ] || OUT='{"rolled":"release-upsert"}'
+emit "$OUT"

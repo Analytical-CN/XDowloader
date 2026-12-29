@@ -86,6 +86,20 @@ def check_guarded(apk_path, label):
             if token not in js: fail(f"{label} WebUI 缺少首次下载支持弹窗逻辑: {token}")
         if hashlib.sha256(z.read("assets/web/assets/support-wechat.jpg")).hexdigest() != web_qr_sha:
             fail(f"{label} 内嵌收款码与 webui/assets/support-wechat.jpg 不一致")
+        # 应用更新：内置 GitHub 索引资源 + 打开自动检查/更新横幅/立即更新/安装引导
+        for token in ('id="updateBanner"', 'id="btnUpdateNow"', 'id="btnUpdateLater"', 'id="updateStatus"', 'id="btnCheckUpdate"'):
+            if token not in html: fail(f"{label} WebUI 缺少更新界面标记: {token}")
+        for token in ("update.check", "update.download", "立即更新", "稍后", "更新已下载", "立即安装"):
+            if token not in js: fail(f"{label} WebUI 缺少应用更新逻辑: {token}")
+        idx = json.loads(z.read("assets/update-index.json").decode("utf-8"))
+        if idx.get("owner") != "Analytical-CN" or idx.get("repo") != "XDowloader" or not str(idx.get("index_url", "")).endswith("/releases/latest/download/update.json"):
+            fail(f"{label} 内置 GitHub 更新索引内容不符: {idx.get('owner')}/{idx.get('repo')}")
+        if idx.get("index_url") != json.loads((root / "src/assets/update-index.json").read_text(encoding="utf-8")).get("index_url"):
+            fail(f"{label} 内置 GitHub 更新索引与 src/assets/update-index.json 不一致")
+        # 核心二进制应内嵌更新索引（include_str!）
+        so_core = z.read("lib/arm64-v8a/libxd-core.so")
+        if b"releases/latest/download/update.json" not in so_core:
+            fail(f"{label} Rust 核心未内嵌更新索引")
 
 check_guarded(apk, "dev APK")
 

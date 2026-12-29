@@ -6,6 +6,7 @@
 //! - `github`   GitHub 资源解析与镜像测速 / 回退
 //! - `download` 多连接分片下载引擎（断点续传 / 动态分块 / 失败重试 / 直链刷新）
 //! - `task`     任务模型、队列、事件推送
+//! - `update`   更新检查（内置 GitHub 索引 + 镜像源下载器）
 //! - `api`      JSON 命令协议（WebUI / Android 桥 / CLI 共用同一套方法）
 
 pub mod api;
@@ -15,6 +16,7 @@ pub mod github;
 pub mod net;
 pub mod pan;
 pub mod task;
+pub mod update;
 pub mod util;
 
 pub const APP_NAME: &str = "XDowloader";

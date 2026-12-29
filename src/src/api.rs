@@ -219,6 +219,56 @@ pub fn dispatch(core: &Arc<Core>, method: &str, params: &Value) -> Result<Value,
             }))
         }
 
+        /* ---------------- 应用更新（内置 GitHub 索引 + 镜像源下载器） ---------------- */
+        "update.info" => Ok(crate::update::info()),
+        "update.check" => {
+            let r = crate::update::check(&**core).map_err(|e| ApiError::new("update", e))?;
+            core.diag(
+                "update.check",
+                &format!(
+                    "current={} latest={} has_update={} source={} mirror={}",
+                    r.current,
+                    r.latest,
+                    r.has_update,
+                    r.index_source,
+                    r.download.as_ref().map(|d| d.label.as_str()).unwrap_or("-")
+                ),
+            );
+            Ok(serde_json::to_value(r).unwrap_or(Value::Null))
+        }
+        "update.download" => {
+            let r = crate::update::check(&**core).map_err(|e| ApiError::new("update", e))?;
+            if !r.has_update {
+                return Err(ApiError::new("no_update", format!("当前已是最新版本 v{}", r.current)));
+            }
+            let pick = r.download.clone().ok_or_else(|| {
+                ApiError::new("update", r.download_error.clone().unwrap_or_else(|| "所有镜像均不可用".into()))
+            })?;
+            let input = AddTaskInput {
+                url: pick.url.clone(),
+                headers: None,
+                file_name: Some(r.apk.clone()),
+                size: Some(r.size).filter(|s| *s > 0),
+                dir: p.get("dir").and_then(|v| v.as_str()).map(|s| s.to_string()),
+                connections: p.get("connections").and_then(|v| v.as_u64()).map(|n| n as u32),
+                source: None,
+                speed_limit_kb: None,
+            };
+            let view = core.add_task(input).map_err(|e| ApiError::new("task", e))?;
+            core.diag("update.download", &format!("version={} mirror={} url={}", r.latest, pick.label, pick.url));
+            Ok(json!({
+                "task": view,
+                "current": r.current,
+                "latest": r.latest,
+                "tag": r.tag,
+                "apk": r.apk,
+                "size": r.size,
+                "sha256": r.sha256,
+                "mirror": {"label": pick.label, "url": pick.url, "direct_url": pick.direct_url},
+                "release_url": r.release_url,
+            }))
+        }
+
         /* ---------------- 下载任务 ---------------- */
         "download.add" => {
             let input: AddTaskInput = serde_json::from_value(p.clone())

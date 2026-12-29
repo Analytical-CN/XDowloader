@@ -47,7 +47,8 @@ arts[sums_rel] = sha(sums_path)
 
 # 发布校验和：只列正式候选，文件名用发布目录内的稳定下载名
 rel_sums_rel = os.environ["XD_RELEASE_SHA256SUMS"]
-rel_sums_path = write_sums(rel_sums_rel, [(arts[rel_apk], os.environ["XD_RELEASE_ASSET_APK"])])
+apk_name = f"{os.environ.get('XD_GH_ASSET_APK_PREFIX', 'XDowloader-')}{version}.apk"
+rel_sums_path = write_sums(rel_sums_rel, [(arts[rel_apk], apk_name)])
 arts[rel_sums_rel] = sha(rel_sums_path)
 
 manifest = {

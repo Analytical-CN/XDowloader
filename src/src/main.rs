@@ -95,7 +95,7 @@ fn print_json_line(s: &str) {
 
 fn help() {
     println!(
-        "XDowloader {} (作者 {})\n\n用法:\n  xd serve --home <dir> [--dl-dir <dir>]   JSONL 协议服务\n  xd parse <url> [--pwd 提取码]\n  xd download <url> [--pwd 提取码] [-o 目录] [-c 连接数] [--name 文件名] [--home 数据目录]\n  xd github <url> [--pick] [--name 资源名]\n  xd auth set <pan> --cookie <..> | --token <..> | --authorization <..>\n  xd auth list | xd auth clear <pan>\n  xd info",
+        "XDowloader {} (作者 {})\n\n用法:\n  xd serve --home <dir> [--dl-dir <dir>]   JSONL 协议服务\n  xd parse <url> [--pwd 提取码]\n  xd download <url> [--pwd 提取码] [-o 目录] [-c 连接数] [--name 文件名] [--home 数据目录]\n  xd github <url> [--pick] [--name 资源名]\n  xd update [--json]                        检查更新（内置 GitHub 索引 + 镜像源）\n  xd auth set <pan> --cookie <..> | --token <..> | --authorization <..>\n  xd auth list | xd auth clear <pan>\n  xd info",
         xd_core::version(),
         xd_core::APP_AUTHOR
     );
@@ -116,6 +116,7 @@ fn main() {
         "parse" => cmd_parse(&args),
         "download" => cmd_download(&args),
         "github" => cmd_github(&args),
+        "update" => cmd_update(&args),
         "auth" => cmd_auth(&args),
         "info" => cmd_info(&args),
         other => {
@@ -590,3 +591,46 @@ fn cmd_info(args: &Args) -> i32 {
     }
 }
 
+
+/* ------------------------------------------------------------------ */
+/* update                                                              */
+/* ------------------------------------------------------------------ */
+
+/// `xd update [--json]`：用内置 GitHub 索引 + 镜像源下载器检查更新（只读，不下载）。
+fn cmd_update(args: &Args) -> i32 {
+    let core = match make_core(args, false) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("[xd] 启动失败: {}", e);
+            return 1;
+        }
+    };
+    match xd_core::update::check(&*core) {
+        Ok(r) => {
+            if args.bools.contains("json") {
+                println!("{}", serde_json::to_string_pretty(&r).unwrap_or_default());
+            } else {
+                println!("当前版本: {}", r.current);
+                println!("最新版本: {} ({})", r.latest, r.tag);
+                if r.has_update {
+                    println!("发现新版本: {} [{}]（索引来源: {}，耗时 {}ms）", r.latest, r.apk, r.index_source, r.checked_in_ms);
+                    match (&r.download, &r.download_error) {
+                        (Some(d), _) => println!("下载镜像: {} -> {}", d.label, d.url),
+                        (None, Some(e)) => println!("镜像选择失败: {}", e),
+                        _ => {}
+                    }
+                    if !r.notes.is_empty() {
+                        println!("更新说明:\n{}", r.notes);
+                    }
+                } else {
+                    println!("已是最新版本（索引来源: {}，耗时 {}ms）", r.index_source, r.checked_in_ms);
+                }
+            }
+            0
+        }
+        Err(e) => {
+            eprintln!("检查更新失败: {}", e);
+            1
+        }
+    }
+}

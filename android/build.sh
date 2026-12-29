@@ -79,6 +79,10 @@ mkdir -p "$OUT/gen" "$OUT/classes" "$OUT/dex" "$OUT/stage/assets/web" "$(dirname
 cp -r "$ROOT/webui/." "$OUT/stage/assets/web/"
 # 平台专用 assets（如登录页注入钩子 login_hook.js）
 if [ -d "$APK/assets" ]; then cp -r "$APK/assets/." "$OUT/stage/assets/"; fi
+# 内置 GitHub 更新索引（与核心 include_str! 的 src/assets/update-index.json 同一份正本）
+if [ -f "$ROOT/src/assets/update-index.json" ]; then
+    cp "$ROOT/src/assets/update-index.json" "$OUT/stage/assets/update-index.json"
+fi
 
 # manifest 版本替换（源码 AndroidManifest.xml 不动）
 python3 - "$APK/AndroidManifest.xml" "$OUT/AndroidManifest.xml" "$VERSION_CODE" "$VERSION_NAME" <<'PYM'

@@ -192,6 +192,12 @@
     filter: 'all',
     busy: false,
     supportShownFor: null,  // 已弹过支持提示的任务 id（同一任务只弹一次）
+    updateInfo: null,       // update.check 结果
+    updateChecking: false,
+    updateError: '',
+    updateDismissed: '',    // 本次打开内点过「稍后」的版本（仅内存，下次打开重新检查提示）
+    updateApk: '',          // 正在下载的更新包文件名（用于完成后的安装引导）
+    updateLatest: '',       // 正在下载的更新版本号
     context: null   // 新建页解析上下文
   };
   var taskEls = new Map();
@@ -336,7 +342,118 @@
   }
 
   function onDownloadSuccess(task) {
+    // 更新包下载完成：弹出安装引导，不弹支持提示
+    if (task && task.file_path && state.updateApk && task.name === state.updateApk) {
+      showUpdateReady(task);
+      return;
+    }
     maybeShowSupportPrompt(task);
+  }
+
+  /* ============================ 应用更新（内置 GitHub 索引 + 镜像源） ============================ */
+
+  function updateSettingsStatus() {
+    var el = $('#updateStatus');
+    if (!el) return;
+    var u = state.updateInfo;
+    if (state.updateChecking) {
+      el.textContent = '正在通过镜像源检查更新…';
+    } else if (u && u.has_update) {
+      var mirror = u.download && u.download.label ? ' · 镜像 ' + u.download.label : '';
+      el.textContent = '发现新版本 v' + u.latest + '（当前 v' + u.current + mirror + '）';
+    } else if (u && u.latest) {
+      el.textContent = '已是最新版本（当前 v' + u.current + '，索引来源 ' + (u.index_source || 'GitHub') + '）';
+    } else if (state.updateError) {
+      el.textContent = '检查更新失败：' + state.updateError;
+    } else {
+      el.textContent = '打开应用时自动检查更新';
+    }
+  }
+
+  function renderUpdateBanner() {
+    var banner = $('#updateBanner');
+    if (!banner) return;
+    var u = state.updateInfo;
+    var show = !!(u && u.has_update && state.updateDismissed !== u.latest);
+    banner.classList.toggle('hidden', !show);
+    if (show) {
+      $('#updateTitle').textContent = '发现新版本 v' + u.latest;
+      var parts = ['当前 v' + u.current];
+      if (u.download && u.download.label) parts.push('镜像 ' + u.download.label);
+      if (u.size > 0) parts.push(fmtSize(u.size));
+      if (!u.download && u.download_error) parts.push('镜像暂不可用');
+      $('#updateDesc').textContent = parts.join(' · ');
+      var btn = $('#btnUpdateNow');
+      if (btn) { btn.disabled = false; btn.textContent = '立即更新'; }
+    }
+    updateSettingsStatus();
+  }
+
+  // 检查更新：每次打开 APK 在 boot 后自动调用一次；设置页「检查更新」手动调用（manual=true 给 Toast 反馈）
+  function checkUpdate(manual) {
+    if (!hasNative) { if (manual) toast('未连接核心', 'err'); return Promise.resolve(null); }
+    if (state.updateChecking) return Promise.resolve(null);
+    state.updateChecking = true;
+    state.updateError = '';
+    var checkBtn = $('#btnCheckUpdate');
+    if (checkBtn) checkBtn.disabled = true;
+    updateSettingsStatus();
+    return call('update.check', {}, { timeout: 30000 }).then(function (r) {
+      state.updateChecking = false;
+      state.updateError = '';
+      state.updateInfo = r || null;
+      if (r && r.has_update && state.updateDismissed === r.latest) state.updateDismissed = '';
+      renderUpdateBanner();
+      if (manual) toast(r && r.has_update ? ('发现新版本 v' + r.latest) : '已是最新版本', r && r.has_update ? 'ok' : undefined);
+      return r;
+    }).catch(function (e) {
+      state.updateChecking = false;
+      state.updateError = errMsg(e);
+      updateSettingsStatus();
+      if (manual) toast('检查更新失败：' + errMsg(e), 'err');
+      return null;
+    }).then(function (r) {
+      var b = $('#btnCheckUpdate');
+      if (b) b.disabled = false;
+      return r;
+    });
+  }
+
+  function startUpdate() {
+    if (!hasNative) { toast('请在 XDowloader APK 内检查更新', 'err'); return; }
+    var btn = $('#btnUpdateNow');
+    if (btn) { btn.disabled = true; btn.textContent = '准备中…'; }
+    call('update.download', {}, { timeout: 60000 }).then(function (r) {
+      if (r && r.task) upsertTask(r.task);
+      state.updateApk = (r && r.apk) || '';
+      state.updateLatest = (r && r.latest) || '';
+      state.updateDismissed = (r && r.latest) || '';
+      state.updateInfo = null;
+      renderUpdateBanner();
+      switchTab('tasks');
+      var label = (r && r.mirror && r.mirror.label) || '镜像';
+      toast('已通过镜像 ' + label + ' 开始下载 v' + ((r && r.latest) || ''), 'ok');
+      showModal('正在下载新版本', '<p>已通过镜像 <b>' + esc(label) + '</b> 开始下载 <b>v' + esc((r && r.latest) || '') + '</b>（' + esc(fmtSize((r && r.size) || 0)) + '）。</p><p>下载完成后在任务卡片点「打开」，按系统提示安装即可。</p>', [
+        { label: '知道了', cls: 'primary', action: closeModal }
+      ]);
+    }).catch(function (e) {
+      if (btn) { btn.disabled = false; btn.textContent = '立即更新'; }
+      toast('开始更新失败：' + errMsg(e), 'err');
+    });
+  }
+
+  function showUpdateReady(task) {
+    var ver = state.updateLatest ? ('v' + state.updateLatest) : '新版本';
+    showModal('更新已下载', '<div class="support-modal"><p class="support-modal-lead">' + esc(ver) + ' 安装包下载完成</p><p class="support-modal-tip">点击「立即安装」将打开系统安装界面，请按提示完成安装。</p></div>', [
+      { label: '稍后', cls: 'ghost', action: function () { closeModal(); } },
+      { label: '立即安装', cls: 'primary', action: function () {
+        closeModal();
+        try {
+          if (window.XD && window.XD.openFile) window.XD.openFile(task.file_path);
+          else toast('请在 XDowloader APK 内安装', 'err');
+        } catch (e) { toast('无法打开安装包：' + errMsg(e), 'err'); }
+      } }
+    ]);
   }
 
   /* ============================ 导航 ============================ */
@@ -1102,6 +1219,7 @@
     var hint = $('#saveDirHint');
     if (hint && state.info) hint.innerHTML = '下载文件默认保存到 <code>' + esc(state.info.dl_dir || '') + '</code>，可在「设置」中修改。';
     renderStorage();
+    updateSettingsStatus();
   }
 
   function collectSettingsPatch() {
@@ -1237,6 +1355,18 @@
       else toast('该功能仅在 Android 上可用');
     });
 
+    // 应用更新
+    var btnUpdateNow = $('#btnUpdateNow');
+    if (btnUpdateNow) btnUpdateNow.addEventListener('click', startUpdate);
+    var btnUpdateLater = $('#btnUpdateLater');
+    if (btnUpdateLater) btnUpdateLater.addEventListener('click', function () {
+      if (state.updateInfo) state.updateDismissed = state.updateInfo.latest || '';
+      renderUpdateBanner();
+      toast('已推迟，下次打开时再提醒');
+    });
+    var btnCheckUpdate = $('#btnCheckUpdate');
+    if (btnCheckUpdate) btnCheckUpdate.addEventListener('click', function () { checkUpdate(true); });
+
     // 支持开发者
     var supportEntry = $('#supportEntry');
     if (supportEntry) {
@@ -1295,6 +1425,8 @@
       var ac = $('#aboutCore');
       if (ac) ac.textContent = '核心 ' + (info.version || '') + ' · ' + (info.platform || '') + '/' + (info.arch || '') + ' · 数据目录 ' + (info.home || '');
       renderSettings();
+      // 每次打开 APK：首屏渲染完成后用镜像源检查更新（不阻塞启动）
+      setTimeout(function () { checkUpdate(false); }, 500);
       return Promise.all([refreshTasks(), refreshAuth()]);
     }).catch(function (e) {
       toast('初始化失败：' + errMsg(e), 'err');

@@ -6,33 +6,38 @@
 # @side-effect: yes
 # @rollback: rollback-git-sync
 # @idempotent: yes
-# @timeout: 120
-# 同步代码与提交到发布远端，不推 tag（tag 是框架动作，§2）。
+# @timeout: 180
+# 同步代码与提交到 GitHub 仓库分支（不推 tag：tag 由框架在发布成功后统一创建并推 origin）。
+# 令牌经 HTTP Basic 头临时传入，不写入 git config / URL；记录远端旧头供回滚。
 source "${FRAMEWORK_BOOTSTRAP:?runner 未注入}"
 # shellcheck disable=SC1091
 source "$FRAMEWORK_PROJECT/lib/common.sh"
-REMOTE="$FW_ROOT/$XD_RELEASE_REMOTE"
-if [ ! -d "$REMOTE" ]; then
-  git init --bare "$REMOTE" >&2 || { emit '{"error":"无法初始化发布远端仓库"}'; exit 30; }
-fi
-BRANCH="$(git -C "$FW_ROOT" rev-parse --abbrev-ref HEAD)"
+REPO="$XD_GH_REPO"
+BRANCH="$XD_GH_BRANCH"
 HEAD_SHA="$(git -C "$FW_ROOT" rev-parse HEAD)"
-PREV="$(git -C "$REMOTE" rev-parse --verify "refs/heads/$BRANCH" 2>/dev/null || true)"
+
+OUT="$(xd_gh ref-get --repo "$REPO" --branch "$BRANCH" 2>/dev/null)" || { emit '{"error":"无法读取 GitHub 远端分支头"}'; exit 30; }
+if echo "$OUT" | grep -q '"error"'; then emit "$OUT"; exit 30; fi
+PREV="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get("sha",""))' "$OUT" 2>/dev/null || true)"
 mkdir -p "$FW_FRAMEWORK_DIR"
-PYTHONDONTWRITEBYTECODE=1 python3 - "$FW_FRAMEWORK_DIR/.git-sync-prev.json" "$BRANCH" "$PREV" <<'PY'
+PYTHONDONTWRITEBYTECODE=1 python3 - "$FW_FRAMEWORK_DIR/.git-sync-prev.json" "$BRANCH" "$PREV" "$REPO" <<'PY'
 import json, sys
-open(sys.argv[1], "w", encoding="utf-8").write(
-    json.dumps({"branch": sys.argv[2], "prev": sys.argv[3] or None}))
+open(sys.argv[1], "w", encoding="utf-8").write(json.dumps(
+    {"branch": sys.argv[2], "prev": sys.argv[3] or None, "repo": sys.argv[4]}))
 PY
-if ! timeout 60 git -C "$FW_ROOT" push "$REMOTE" "HEAD:refs/heads/$BRANCH" >&2; then
-  emit '{"error":"git push 到发布远端失败"}'; exit 30
+
+log "git-sync: push HEAD $HEAD_SHA -> github:$REPO $BRANCH（旧头 ${PREV:-<无>}）"
+if ! xd_gh_git_push "$REPO" "HEAD:refs/heads/$BRANCH" >&2; then
+  emit '{"error":"git push 到 GitHub 失败"}'; exit 30
 fi
-REMOTE_HEAD="$(git -C "$REMOTE" rev-parse "refs/heads/$BRANCH")"
+OUT2="$(xd_gh ref-get --repo "$REPO" --branch "$BRANCH" 2>/dev/null)" || true
+REMOTE_HEAD="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get("sha",""))' "$OUT2" 2>/dev/null || true)"
 if [ "$REMOTE_HEAD" != "$HEAD_SHA" ]; then
-  emit '{"error":"远端分支头与本地 HEAD 不一致"}'; exit 30
+  emit '{"error":"GitHub 分支头与本地 HEAD 不一致"}'; exit 30
 fi
-emit "$(python3 - "$BRANCH" "$REMOTE_HEAD" <<'PY'
+emit "$(python3 - "$REPO" "$BRANCH" "$REMOTE_HEAD" <<'PY'
 import json, sys
-print(json.dumps({"synced": True, "branch": sys.argv[1], "remote_head": sys.argv[2]}, ensure_ascii=False))
+print(json.dumps({"synced": True, "remote": "github", "repo": sys.argv[1],
+                  "branch": sys.argv[2], "remote_head": sys.argv[3]}, ensure_ascii=False))
 PY
 )"
